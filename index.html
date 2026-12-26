@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Reino &amp; Masmorra Studio</title>
+<style>
+:root{color-scheme:dark;--grafite:#202221;--madeira:#3b2c20;--ouro:#c2a15a;--verde:#1f4a3d;--pergaminho:#eadcbc}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html{overflow:hidden}body{margin:0;position:fixed;inset:0;overflow:hidden;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 17rem;background:var(--grafite);color:var(--pergaminho);font:14px Georgia,serif}
+header{grid-column:1/-1;display:flex;gap:6px;padding:6px;overflow-x:auto;background:var(--madeira);border-bottom:2px solid var(--ouro)}
+button,select,input,.arq{font:inherit;color:inherit;background:var(--grafite);border:1px solid #6b5a3c;border-radius:3px;min-height:40px;padding:0 10px;white-space:nowrap}
+button[aria-pressed=true]{background:var(--verde);border-color:var(--ouro)}:focus-visible{outline:2px solid var(--ouro)}
+input[type=checkbox],input[type=range]{min-height:24px;padding:0}
+main{position:relative;overflow:hidden;min-width:0;min-height:0}#mapa{position:absolute;inset:0;width:100%;height:100%;touch-action:none}header>*{flex:none}
+aside{overflow:auto;padding:10px;background:var(--madeira);display:flex;flex-direction:column;gap:8px}
+aside label{display:flex;justify-content:space-between;align-items:center;gap:6px}aside label input:not([type=checkbox]),aside label select{width:9rem}
+#camadas>div{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}#camadas button{flex:1 0 100%}
+#modelos{display:grid;grid-template-columns:1fr 1fr;gap:6px}#modelos button{display:flex;flex-direction:column;align-items:center;white-space:normal;width:100%}
+.arq{display:grid;place-items:center;position:relative;overflow:hidden}.arq input{position:absolute;opacity:0;width:1px}
+#menu{display:none}
+@media(max-width:700px),(max-height:500px){body{grid-template-columns:minmax(0,1fr)}#menu{display:block;position:sticky;left:0;z-index:1}aside{position:fixed;bottom:0;left:0;right:0;max-height:55%;padding-bottom:calc(10px + env(safe-area-inset-bottom))}aside.fechado{display:none}}
+@media(max-height:500px){header{padding:3px}aside{top:49px;left:auto;width:17rem;max-height:none}}
+</style></head><body>
+<header><button id="menu">Painel</button>
+<button data-tool="selecionar" aria-pressed="true">Selecionar</button><button data-tool="inserir" data-add="superficie">Casa / sala</button><button data-tool="inserir" data-add="tokens">Adicionar token</button><button data-tool="mover">Mover câmera</button>
+<button data-tool="inserir" data-lib="1">Biblioteca</button><button data-tool="mapa">Redimensionar mapa</button><button id="centralizar">Centralizar</button><button id="desfazer">Desfazer</button><button id="refazer">Refazer</button>
+<button id="salvar">Salvar</button><button id="carregar">Carregar</button><button id="exportar">Exportar JSON</button>
+<label class="arq">Importar JSON<input id="arquivo" type="file" accept=".json,application/json"></label></header>
+<main><canvas id="mapa" aria-label="Mapa"></canvas></main>
+<aside id="painel" class="fechado">
+<div id="status" role="status">Escolha Adicionar Casa / sala ou token. Clique, ou arraste para definir o tamanho da casa.</div>
+<div id="biblioteca" hidden><label>Categoria<select id="categoria"></select></label><div id="modelos"></div></div>
+<div id="camadas"></div>
+<div id="props" hidden>
+<label>Nome<input id="nome"></label><label>Largura<input id="larg" type="number"></label><label>Comprimento<input id="comp" type="number"></label><label>Rotação<input id="rot" type="number" step="15"></label><label>Cor<input id="cor" type="color"></label>
+<label>Formato<select id="formato"><option value="retangulo">Retangular</option><option value="l">Em L</option><option value="t">Em T</option><option value="anexo">Com anexo</option><option value="patio">Com pátio</option><option value="torre">Torre circular</option></select></label><label>Andares<select id="andares"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label><label>Telhado<select id="telhado"><option value="duas">Duas águas</option><option value="quatro">Quatro águas</option></select></label><label>Parede<select id="parede"><option value="reboco">Reboco</option><option value="pedra">Pedra</option><option value="madeira">Madeira</option></select></label><label>Profundidade<select id="pobj"><option value="">Do mapa</option><option value="0">0%</option><option value="0.25">25%</option><option value="0.35">35%</option><option value="0.5">50%</option><option value="0.75">75%</option></select></label><button id="menor">Escala −</button> <button id="maior">Escala +</button> <button id="guardar">Salvar na biblioteca</button> <button id="duplicar">Duplicar</button> <button id="excluir">Excluir</button></div>
+<label>Direção do sol<input id="sol" type="range" min="0" max="360" step="5"></label><label>Sombra<input id="sombra" type="range" min="0" max="1" step="0.05"></label>
+<label>Profundidade<select id="prof"><option value="0">0% (topo)</option><option value="0.25">25%</option><option value="0.35">35%</option><option value="0.5">50%</option><option value="0.75">75%</option></select></label>
+<label>Grid<select id="grid"><option value="square">Quadrado</option><option value="hex">Hexagonal</option><option value="none">Sem grid</option></select></label>
+<label>Célula (px)<input id="celula" type="number"></label><label>Metros por célula<input id="escala" type="number" step="0.5"></label>
+<label>Nova largura<input id="rw" type="number"></label><label>Nova altura<input id="rh" type="number"></label><label>Expandir para<select id="ancora"><option value="0">Direita e baixo</option><option value="1">Esquerda e cima</option><option value="0.5">Todos os lados</option></select></label><button id="aplicar">Aplicar tamanho</button>
+<label>Tamanho<select id="preset"><option value="3200x2200">Região</option><option value="4800x3200">Reino</option><option value="6400x4200">Continente</option><option value="9600x6400">Império (9600 × 6400)</option><option value="12800x8400">Mundo (12800 × 8400)</option></select></label>
+<label>Largura do mapa<input id="mw" type="number" value="3200"></label><label>Altura do mapa<input id="mh" type="number" value="2200"></label>
+<button id="novo">Criar mapa</button>
+</aside>
+<script type="module" src="dist/main.js"></script></body></html>
