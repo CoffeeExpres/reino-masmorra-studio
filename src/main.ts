@@ -11,7 +11,7 @@ const canvas = $<HTMLCanvasElement>('mapa'), ctx = canvas.getContext('2d')!;
 const KEY = 'reino-masmorra';
 let project: MapProject = createProject(), history = new History();
 let cam: Camera = { x: 0, y: 0, zoom: 0.25 };
-let selected: string | null = null, tool = 'selecionar', active: LayerId = 'superficie', queued = false;
+let selected: string | null = null, tool = 'selecionar', active: LayerId = 'superficie', planting = false, queued = false;
 
 let grip: { hx: number; hy: number; start: Point; e: Edges } | null = null;
 const HANDLES = [-1, 0, 1].flatMap(hx => [-1, 0, 1].map(hy => [hx, hy] as const)).filter(([x, y]) => x || y);
@@ -78,6 +78,7 @@ const status = (t: string) => { $('status').textContent = t; };
 function refresh() {
   const o = current();
   $('props').hidden = !o;
+  $('casaprops').hidden = !!o?.tree;
   if (o) { $('nome').value = o.name; $('larg').value = String(o.width); $('comp').value = String(o.height); $('rot').value = String(o.rotation); $('cor').value = o.color; }
   if (o) { $('telhado').value = o.roof ?? 'duas'; $('formato').value = o.shape ?? 'retangulo'; $('andares').value = String(o.floors ?? 1); $('parede').value = o.wall ?? 'reboco'; $('pobj').value = String(o.depth ?? ''); }
   $('sol').value = String(project.sun ?? 225); $('sombra').value = String(project.shadow ?? 0.4);
@@ -98,7 +99,10 @@ function refresh() {
     op.oninput = () => { l.opacity = +op.value; draw(); };
     const b = document.createElement('button');
     b.textContent = l.name; b.ariaPressed = String(active === l.id);
-    b.onclick = () => { active = l.id; refresh(); status(`Camada ativa: ${l.name}.`); };
+    b.onclick = () => {
+      if (b.ariaPressed === 'true') { active = 'superficie'; neutral('Camada desativada.'); b.blur(); $('camadas').querySelectorAll('button').forEach(x => x.ariaPressed = 'false'); return; }
+      active = l.id; refresh(); status(`Camada ativa: ${l.name}.`);
+    };
     row.append(b, check('Ver', l.visible, v => l.visible = v), check('Travar', l.locked, v => l.locked = v), op);
     return row;
   }));
@@ -129,7 +133,7 @@ canvas.onpointerdown = e => {
   if (pointers.size > 1) { grip = null; if (drag?.added) { project = history.undo(project); selected = null; refresh(); } drag = null; return; }
   const w = toWorld(s, cam);
   drag = { last: s, offset: { x: 0, y: 0 }, saved: false };
-  if (e.button === 1 || tool === 'mover') return;
+  if (e.button === 1 || tool === 'mover' || tool === 'nenhum') return;
   if (tool === 'mapa') {
     const near = HANDLES.find(([hx, hy]) => Math.hypot(w.x - project.width * (hx + 1) / 2, w.y - project.height * (hy + 1) / 2) * cam.zoom < 24);
     if (near) { grip = { hx: near[0], hy: near[1], start: w, e: { left: 0, top: 0, right: 0, bottom: 0 } }; drag = null; }
@@ -140,16 +144,19 @@ canvas.onpointerdown = e => {
     if (w.x < 0 || w.y < 0 || w.x > project.width || w.y > project.height) return;
     history.push(project);
     const c = project.grid.size, token = active === 'tokens', at = token ? snap(w) : w;
-    const o: MapObject = model && !token ? place(model, w) : { id: newId(), layer: active, name: token ? 'Token' : active === 'subsolo' ? 'Sala' : 'Casa', ...at,
+    const kind = $('especie').value as NonNullable<MapObject['tree']>;
+    const side = Math.round(c * (kind === 'arbusto' ? 1 : 2) * (0.85 + Math.random() * 0.4));
+    const o: MapObject = planting ? { id: newId(), layer: 'superficie', name: $<HTMLSelectElement>('especie').selectedOptions[0]!.text, ...w, width: side, height: side, rotation: Math.floor(Math.random() * 360), color: '#4a7d34', tree: kind }
+      : model && !token ? place(model, w) : { id: newId(), layer: active, name: token ? 'Token' : active === 'subsolo' ? 'Sala' : 'Casa', ...at,
       width: token ? c * 0.85 : c * 3, height: token ? c * 0.85 : c * 2, rotation: 0, roof: Math.random() < 0.5 ? 'duas' : 'quatro',
       color: token ? '#8b2f2f' : active === 'subsolo' ? '#4b4a55' : ['#b4532f', '#a8462a', '#5b5560', '#8a5a36'][Math.floor(Math.random() * 4)]! };
     project.objects.push(o); selected = o.id;
     drag.added = true;
-    if (!token && !model) { drag.obj = o; drag.start = w; drag.saved = true; }
+    if (!token && !model && !planting) { drag.obj = o; drag.start = w; drag.saved = true; }
     return refresh();
   }
   const order = project.layers.map(l => l.id);
-  const hit = project.objects.filter(o => editable(o.layer) && hitTest(o, w, o.depth ?? project.depth ?? 0.25)).sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer)).pop();
+  const hit = project.objects.filter(o => editable(o.layer) && hitTest(o, w, o.depth ?? project.depth ?? 0.25)).sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer) || Number(!!a.tree) - Number(!!b.tree)).pop();
   selected = hit?.id ?? null;
   if (hit) { drag.obj = hit; drag.offset = { x: hit.x - w.x, y: hit.y - w.y }; }
   refresh();
@@ -184,11 +191,18 @@ canvas.onpointerup = canvas.onpointercancel = e => { pointers.delete(e.pointerId
 canvas.addEventListener('wheel', e => { e.preventDefault(); cam = zoomAt(cam, pos(e), Math.exp(-e.deltaY * 0.0015)); draw(); }, { passive: false });
 
 const toolButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-tool]'));
+function neutral(text: string) {
+  tool = 'nenhum'; model = null; planting = false; selected = null; grip = null;
+  $('biblioteca').hidden = true; $('especie').hidden = true; canvas.style.cursor = 'grab';
+  toolButtons.forEach(x => x.ariaPressed = 'false');
+  refresh(); status(text);
+}
 for (const b of toolButtons) b.onclick = () => {
-  tool = b.dataset.tool!;
+  if (b.ariaPressed === 'true') return neutral('Nenhuma ferramenta ativa. Arraste para mover o mapa.');
+  tool = b.dataset.tool!; planting = !!b.dataset.tree; $('especie').hidden = !planting;
   toolButtons.forEach(x => x.ariaPressed = String(x === b));
   const add = b.dataset.add as LayerId | undefined;
-  if (add) active = add === 'superficie' && active === 'subsolo' ? 'subsolo' : add;
+  if (add) active = add === 'superficie' && active === 'subsolo' ? (planting ? add : 'subsolo') : add;
   model = null; $('biblioteca').hidden = !b.dataset.lib;
   if (b.dataset.lib) { tool = 'inserir'; library(); $('painel').classList.remove('fechado'); }
   canvas.style.cursor = tool === 'inserir' ? 'crosshair' : tool === 'mover' ? 'grab' : 'default';

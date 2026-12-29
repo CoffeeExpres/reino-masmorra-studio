@@ -1,4 +1,5 @@
 import type { Camera, MapProject, MapObject } from './types.js';
+import { treeSprite } from './tree.js';
 import { hull } from './math.js';
 import { drawBuilding, path } from './building.js';
 import { footprint, LEVEL_PX } from './shapes.js';
@@ -19,7 +20,7 @@ export function render(ctx: CanvasRenderingContext2D, p: MapProject, cam: Camera
       return o.layer === layer.id && o.x + rad >= view.l && o.x - rad <= view.r && o.y + rad >= view.t && o.y - rad <= view.b;
     });
     if (house) {
-      list.sort((a, b) => a.y - b.y);
+      list.sort((a, b) => Number(!!a.tree) - Number(!!b.tree) || a.y - b.y); // copas acima das construções
       ctx.fillStyle = `rgba(30,18,8,${p.shadow ?? 0.4})`;
       ctx.beginPath(); for (const o of list) shadowPath(ctx, o, sun); ctx.fill();
       ctx.fillStyle = '#7d9348';
@@ -29,7 +30,10 @@ export function render(ctx: CanvasRenderingContext2D, p: MapProject, cam: Camera
       }
     }
     for (const o of list) {
-      if (house) drawBuilding(ctx, o, sun, o.depth ?? depth);
+      if (o.tree) {
+        ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(o.rotation * Math.PI / 180);
+        ctx.drawImage(treeSprite(o, sun), -o.width / 2, -o.height / 2, o.width, o.height); ctx.restore();
+      } else if (house) drawBuilding(ctx, o, sun, o.depth ?? depth);
       else {
         ctx.fillStyle = o.color; ctx.beginPath();
         if (o.layer === 'tokens') ctx.ellipse(o.x, o.y, o.width / 2, o.height / 2, 0, 0, 7);
@@ -39,7 +43,10 @@ export function render(ctx: CanvasRenderingContext2D, p: MapProject, cam: Camera
       }
       if (o.id === selected) {
         ctx.strokeStyle = '#146c5a'; ctx.lineWidth = 4 / cam.zoom; ctx.beginPath();
-        for (const part of footprint(o)) path(ctx, part.pts, house ? part.levels * LEVEL_PX * (o.depth ?? depth) : 0);
+        for (const part of footprint(o)) { // contorno inclui telhado e paredes
+          const lift = house ? part.levels * LEVEL_PX * (o.depth ?? depth) : 0;
+          path(ctx, hull([...part.pts, ...part.pts.map(q => ({ x: q.x, y: q.y - lift }))]));
+        }
         ctx.stroke();
       }
     }
@@ -49,6 +56,10 @@ export function render(ctx: CanvasRenderingContext2D, p: MapProject, cam: Camera
 }
 function shadowPath(ctx: CanvasRenderingContext2D, o: MapObject, sun: number) {
   const s = sun * Math.PI / 180;
+  if (o.tree) { // sombra arredondada, deslocada do sol
+    const x = o.x - Math.cos(s) * o.width * 0.18, y = o.y - Math.sin(s) * o.width * 0.18, k = o.tree === 'seca' ? 0.2 : 0.4;
+    ctx.moveTo(x + o.width * k, y); ctx.ellipse(x, y, o.width * k, o.height * k, 0, 0, 7); return;
+  }
   for (const part of footprint(o)) {
     const len = 14 + 22 * part.levels;
     hull([...part.pts, ...part.pts.map(q => ({ x: q.x - Math.cos(s) * len, y: q.y - Math.sin(s) * len }))])

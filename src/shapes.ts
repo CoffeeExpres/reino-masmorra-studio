@@ -12,9 +12,9 @@ const RECTS: Record<string, number[][]> = {
 export function footprint(o: MapObject): Part[] {
   const a = o.rotation * Math.PI / 180, floors = o.floors ?? 1;
   const world = (x: number, y: number) => ({ x: o.x + x * Math.cos(a) - y * Math.sin(a), y: o.y + x * Math.sin(a) + y * Math.cos(a) });
-  if (o.shape === 'torre') {
+  if (o.tree || o.shape === 'torre') {
     const pts = Array.from({ length: 16 }, (_, i) => world(Math.cos(i * Math.PI / 8) * o.width / 2, Math.sin(i * Math.PI / 8) * o.height / 2));
-    return [{ pts, cx: o.x, cy: o.y, w: o.width, h: o.height, levels: floors + 1, round: true }];
+    return [{ pts, cx: o.x, cy: o.y, w: o.width, h: o.height, levels: o.tree ? 0 : floors + 1, round: true }];
   }
   return (o.parts ?? RECTS[o.shape ?? 'retangulo']!).map(([x0, y0, x1, y1, f, round]) => {
     const l = (x0! - .5) * o.width, r = (x1! - .5) * o.width, t = (y0! - .5) * o.height, b = (y1! - .5) * o.height;

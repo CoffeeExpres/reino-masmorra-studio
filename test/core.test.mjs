@@ -63,3 +63,9 @@ test('modelos: geometrias distintas, posição, seleção, redimensionamento e J
   assert.deepEqual([r.objects[0].x, r.objects[0].y], [764, 828]);
   assert.deepEqual(parseProject(JSON.stringify(r)), r);
 });
+test('árvore: seleção e JSON', () => {
+  const o = { id: 't', layer: 'superficie', name: 'Cerejeira', x: 100, y: 100, width: 128, height: 128, rotation: 0, color: '#4a7d34', tree: 'cerejeira' };
+  assert.ok(hitTest(o, { x: 140, y: 100 }, 0.75)); assert.ok(!hitTest(o, { x: 100, y: 10 }, 0.75));
+  const p = createProject(); p.objects.push(o);
+  assert.deepEqual(parseProject(JSON.stringify(p)).objects[0], o);
+});

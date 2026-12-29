@@ -28,6 +28,7 @@ export function parseProject(json: string): MapProject {
     (o.detail === undefined || ['chamine', 'placa', 'forja', 'sol', 'bandeira', 'relogio', 'feno', 'pas', 'ameias'].includes(o.detail)) &&
     (o.parts === undefined || Array.isArray(o.parts) && o.parts.length > 0 && o.parts.length <= 40 &&
       o.parts.every((r: any) => Array.isArray(r) && (r.length === 5 || r.length === 6) && r.every((v: unknown) => num(v, 0, 4)))))) fail('modelo de construção');
+  if (!d.objects.every((o: any) => o.tree === undefined || ['comum', 'pinheiro', 'cerejeira', 'seca', 'arbusto'].includes(o.tree))) fail('árvores');
   return d as MapProject;
 }
 export class History {
