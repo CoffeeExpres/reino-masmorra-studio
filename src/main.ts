@@ -1,14 +1,14 @@
-import type { Camera, LayerId, MapObject, MapProject, Point } from './types.js';
+import type { Camera, LayerId, MapObject, MapProject, Point, Terrain } from './types.js';
 import { hexCenter, hitTest, squareCenter, toWorld, zoomAt } from './math.js';
 import { createProject, History, parseProject } from './project.js';
 import { resizeMap, type Edges } from './resize.js';
 import { TEMPLATES, type Template } from './library.js';
 import { drawBuilding } from './building.js';
+import { deleteSave, listSaves, readSave, writeSave } from './saves.js';
 import { render } from './render.js';
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('mapa'), ctx = canvas.getContext('2d')!;
-const KEY = 'reino-masmorra';
 let project: MapProject = createProject(), history = new History();
 let cam: Camera = { x: 0, y: 0, zoom: 0.25 };
 let selected: string | null = null, tool = 'selecionar', active: LayerId = 'superficie', planting = false, queued = false;
@@ -121,7 +121,7 @@ function load(p: MapProject) {
 $('centralizar').onclick = fit;
 
 const pointers = new Map<number, Point>();
-let drag: { last: Point; obj?: MapObject; offset: Point; saved: boolean; start?: Point; added?: boolean } | null = null;
+let drag: { last: Point; obj?: MapObject; offset: Point; saved: boolean; start?: Point; added?: boolean; paint?: number[] } | null = null;
 const pos = (e: MouseEvent): Point => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 const snap = (p: Point) => project.grid.type === 'none' ? p : (project.grid.type === 'hex' ? hexCenter : squareCenter)(p, project.grid.size);
 
@@ -134,6 +134,13 @@ canvas.onpointerdown = e => {
   const w = toWorld(s, cam);
   drag = { last: s, offset: { x: 0, y: 0 }, saved: false };
   if (e.button === 1 || tool === 'mover' || tool === 'nenhum') return;
+  if (tool === 'pintar') {
+    if (!editable('superficie')) return status('Superfície travada ou oculta.');
+    history.push(project);
+    const pts = [w.x, w.y];
+    (project.terrain ??= []).push({ t: $('bioma').value as Terrain, r: +$('pincel').value, pts });
+    drag.paint = pts; drag.added = true; return draw();
+  }
   if (tool === 'mapa') {
     const near = HANDLES.find(([hx, hy]) => Math.hypot(w.x - project.width * (hx + 1) / 2, w.y - project.height * (hy + 1) / 2) * cam.zoom < 24);
     if (near) { grip = { hx: near[0], hy: near[1], start: w, e: { left: 0, top: 0, right: 0, bottom: 0 } }; drag = null; }
@@ -170,6 +177,9 @@ canvas.onpointermove = e => {
     const mid = { x: (s.x + other.x) / 2, y: (s.y + other.y) / 2 };
     cam.x -= (s.x - prev.x) / 2 / cam.zoom; cam.y -= (s.y - prev.y) / 2 / cam.zoom;
     cam = zoomAt(cam, mid, (Math.hypot(s.x - other.x, s.y - other.y) || 1) / (Math.hypot(prev.x - other.x, prev.y - other.y) || 1));
+  } else if (drag?.paint) {
+    const w = toWorld(s, cam), p = drag.paint;
+    if (Math.hypot(w.x - p[p.length - 2]!, w.y - p[p.length - 1]!) > +$('pincel').value / 4) p.push(Math.round(w.x), Math.round(w.y));
   } else if (grip) {
     const w = toWorld(s, cam), dx = w.x - grip.start.x, dy = w.y - grip.start.y;
     grip.e = { left: grip.hx < 0 ? -dx : 0, right: grip.hx > 0 ? dx : 0, top: grip.hy < 0 ? -dy : 0, bottom: grip.hy > 0 ? dy : 0 };
@@ -192,7 +202,7 @@ canvas.addEventListener('wheel', e => { e.preventDefault(); cam = zoomAt(cam, po
 
 const toolButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-tool]'));
 function neutral(text: string) {
-  tool = 'nenhum'; model = null; planting = false; selected = null; grip = null;
+  tool = 'nenhum'; model = null; planting = false; selected = null; grip = null; $('bioma').hidden = $('pincel').hidden = true;
   $('biblioteca').hidden = true; $('especie').hidden = true; canvas.style.cursor = 'grab';
   toolButtons.forEach(x => x.ariaPressed = 'false');
   refresh(); status(text);
@@ -200,6 +210,8 @@ function neutral(text: string) {
 for (const b of toolButtons) b.onclick = () => {
   if (b.ariaPressed === 'true') return neutral('Nenhuma ferramenta ativa. Arraste para mover o mapa.');
   tool = b.dataset.tool!; planting = !!b.dataset.tree; $('especie').hidden = !planting;
+  $('bioma').hidden = $('pincel').hidden = tool !== 'pintar';
+  if (tool === 'pintar') { active = 'superficie'; selected = null; }
   toolButtons.forEach(x => x.ariaPressed = String(x === b));
   const add = b.dataset.add as LayerId | undefined;
   if (add) active = add === 'superficie' && active === 'subsolo' ? (planting ? add : 'subsolo') : add;
@@ -210,6 +222,7 @@ for (const b of toolButtons) b.onclick = () => {
   const layer = project.layers.find(l => l.id === active)!;
   status(tool === 'mover' ? 'Arraste o mapa para mover a câmera.'
     : tool === 'selecionar' ? 'Clique num objeto e arraste.'
+    : tool === 'pintar' ? 'Arraste no mapa para pintar o terreno.'
     : tool === 'mapa' ? 'Arraste uma alça amarela ou digite o novo tamanho.'
     : editable(active) ? `Clique no mapa para adicionar em ${layer.name}.`
     : `A camada ${layer.name} está travada ou oculta. Marque Ver e desmarque Travar.`);
@@ -269,8 +282,30 @@ $('preset').onchange = () => { const [w, h] = $('preset').value.split('x'); $('m
 const undo = () => { project = history.undo(project); selected = null; refresh(); };
 const redo = () => { project = history.redo(project); selected = null; refresh(); };
 $('desfazer').onclick = undo; $('refazer').onclick = redo;
-$('salvar').onclick = () => { try { localStorage.setItem(KEY, JSON.stringify(project)); status('Salvo neste navegador.'); } catch { status('Não foi possível salvar. Exporte o JSON.'); } };
-$('carregar').onclick = () => { try { const s = localStorage.getItem(KEY); if (s) { load(parseProject(s)); status('Projeto carregado.'); } else status('Nada salvo ainda.'); } catch (e) { status(String(e)); } };
+function showSaves() {
+  $('lista').replaceChildren(...listSaves(localStorage).map(save => {
+    const row = document.createElement('div'), label = document.createElement('strong');
+    label.textContent = save.name + (save.date ? ' · ' + new Date(save.date).toLocaleString('pt-BR') : '');
+    const action = (text: string, fn: () => void) => {
+      const b = document.createElement('button'); b.textContent = text;
+      b.onclick = () => { try { fn(); } catch (e) { status((e as Error).message); alert((e as Error).message); } };
+      return b;
+    };
+    row.append(label,
+      action('Carregar', () => { if (!confirm(`Carregar "${save.name}"? O que não foi salvo será perdido.`)) return; load(readSave(localStorage, save.name)); $<HTMLDialogElement>('saves').close(); status(`Carregado: ${save.name}.`); }),
+      action('Sobrescrever', () => { if (confirm(`Substituir "${save.name}" pelo mapa atual?`)) { writeSave(localStorage, save.name, project); showSaves(); } }),
+      action('Excluir', () => { if (confirm(`Excluir "${save.name}"?`)) { deleteSave(localStorage, save.name); showSaves(); } }));
+    return row;
+  }));
+}
+$('abrirsaves').onclick = () => { showSaves(); $<HTMLDialogElement>('saves').showModal(); };
+$('fechar').onclick = () => $<HTMLDialogElement>('saves').close();
+$('novosave').onclick = () => {
+  const name = $('nomesave').value.trim() || `Mapa ${listSaves(localStorage).length + 1}`;
+  if (listSaves(localStorage).some(x => x.name === name) && !confirm(`Já existe "${name}". Substituir?`)) return;
+  try { writeSave(localStorage, name, project); $('nomesave').value = ''; showSaves(); status(`Salvo: ${name}.`); }
+  catch { alert('Sem espaço no navegador. Exporte o JSON ou exclua saves antigos.'); }
+};
 $('exportar').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(project)], { type: 'application/json' }));

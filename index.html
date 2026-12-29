@@ -14,15 +14,16 @@ aside{overflow:auto;padding:10px;background:var(--madeira);display:flex;flex-dir
 aside label{display:flex;justify-content:space-between;align-items:center;gap:6px}aside label input:not([type=checkbox]),aside label select{width:9rem}
 #camadas>div{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}#camadas button{flex:1 0 100%}
 #modelos{display:grid;grid-template-columns:1fr 1fr;gap:6px}#modelos button{display:flex;flex-direction:column;align-items:center;white-space:normal;width:100%}
+dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--ouro);width:min(32rem,94vw);max-height:85%}#lista>div{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}#lista strong{flex:1 0 100%}
 .arq{display:grid;place-items:center;position:relative;overflow:hidden}.arq input{position:absolute;opacity:0;width:1px}
 #menu{display:none}
 @media(max-width:700px),(max-height:500px){body{grid-template-columns:minmax(0,1fr)}#menu{display:block;position:sticky;left:0;z-index:1}aside{position:fixed;bottom:0;left:0;right:0;max-height:55%;padding-bottom:calc(10px + env(safe-area-inset-bottom))}aside.fechado{display:none}}
 @media(max-height:500px){header{padding:3px}aside{top:49px;left:auto;width:17rem;max-height:none}}
 </style></head><body>
 <header><button id="menu">Painel</button>
-<button data-tool="selecionar" aria-pressed="true">Selecionar</button><button data-tool="inserir" data-add="superficie">Casa / sala</button><button data-tool="inserir" data-add="tokens">Adicionar token</button><button data-tool="inserir" data-add="superficie" data-tree="1">Árvores</button><select id="especie" aria-label="Espécie" hidden><option value="comum">Árvore comum</option><option value="cerejeira">Cerejeira</option><option value="pinheiro">Pinheiro</option><option value="seca">Árvore seca</option><option value="arbusto">Arbusto</option></select><button data-tool="mover">Mover câmera</button>
+<button data-tool="selecionar" aria-pressed="true">Selecionar</button><button data-tool="inserir" data-add="superficie">Casa / sala</button><button data-tool="inserir" data-add="tokens">Adicionar token</button><button data-tool="inserir" data-add="superficie" data-tree="1">Árvores</button><select id="especie" aria-label="Espécie" hidden><option value="comum">Árvore comum</option><option value="cerejeira">Cerejeira</option><option value="pinheiro">Pinheiro</option><option value="seca">Árvore seca</option><option value="arbusto">Arbusto</option></select><button data-tool="pintar">Terreno</button><select id="bioma" aria-label="Terreno" hidden><option value="grama">Grama</option><option value="terra">Terra</option><option value="pedra">Pedra</option><option value="areia">Areia</option><option value="neve">Neve</option><option value="agua">Água</option><option value="apagar">Apagar terreno</option></select><select id="pincel" aria-label="Pincel" hidden><option value="32">Pincel fino</option><option value="96" selected>Pincel médio</option><option value="256">Pincel grande</option><option value="640">Pincel enorme</option></select><button data-tool="mover">Mover câmera</button>
 <button data-tool="inserir" data-lib="1">Biblioteca</button><button data-tool="mapa">Redimensionar mapa</button><button id="centralizar">Centralizar</button><button id="desfazer">Desfazer</button><button id="refazer">Refazer</button>
-<button id="salvar">Salvar</button><button id="carregar">Carregar</button><button id="exportar">Exportar JSON</button>
+<button id="abrirsaves">Saves</button><button id="exportar">Exportar JSON</button>
 <label class="arq">Importar JSON<input id="arquivo" type="file" accept=".json,application/json"></label></header>
 <main><canvas id="mapa" aria-label="Mapa"></canvas></main>
 <aside id="painel" class="fechado">
@@ -41,4 +42,5 @@ aside label{display:flex;justify-content:space-between;align-items:center;gap:6p
 <label>Largura do mapa<input id="mw" type="number" value="3200"></label><label>Altura do mapa<input id="mh" type="number" value="2200"></label>
 <button id="novo">Criar mapa</button>
 </aside>
+<dialog id="saves"><h2>Saves neste navegador</h2><p><input id="nomesave" placeholder="Nome do save" maxlength="60"> <button id="novosave">Salvar novo</button></p><div id="lista"></div><button id="fechar">Fechar</button></dialog>
 <script type="module" src="dist/main.js"></script></body></html>

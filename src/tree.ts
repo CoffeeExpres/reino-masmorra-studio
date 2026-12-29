@@ -23,6 +23,14 @@ export function treeSprite(o: MapObject, sun: number): HTMLCanvasElement {
       if (depth > 1) for (const d of [-0.6, 0.55]) branch(x2, y2, a + d + rnd() * 0.4 - 0.2, len * 0.7, depth - 1);
     };
     for (let i = 0; i < 6; i++) branch(0, 0, i * 1.05 + rnd() * 0.5, R * 0.45, 3);
+  } else if (kind === 'arbusto') { // moitas baixas e floridas, sem copa única
+    for (const [x, y, k] of [[-.55, .15, .42], [.5, .2, .46], [0, -.45, .4], [.05, .3, .38], [0, 0, .5]] as const) {
+      for (let layer = 0; layer < 2; layer++) {
+        g.fillStyle = col[layer]!;
+        for (let i = 0; i < 7; i++) disc(x * R + Math.cos(i) * R * k * .5 + lx * layer * R * .08, y * R + Math.sin(i) * R * k * .5 + ly * layer * R * .08, R * k * (.55 - layer * .2));
+      }
+      for (let i = 0; i < 4; i++) { g.fillStyle = rnd() > .5 ? '#d9534f' : '#f4d35e'; disc(x * R + (rnd() - .5) * R * k, y * R + (rnd() - .5) * R * k, R * .06); }
+    }
   } else if (kind === 'pinheiro') {
     for (let layer = 0; layer < 3; layer++) {
       const r = R * (1 - layer * 0.28), shift = layer * R * 0.07, turn = rnd();

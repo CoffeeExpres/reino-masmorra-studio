@@ -1,4 +1,5 @@
 import type { Camera, MapProject, MapObject } from './types.js';
+import { drawTerrain } from './terrain.js';
 import { treeSprite } from './tree.js';
 import { hull } from './math.js';
 import { drawBuilding, path } from './building.js';
@@ -20,6 +21,8 @@ export function render(ctx: CanvasRenderingContext2D, p: MapProject, cam: Camera
       return o.layer === layer.id && o.x + rad >= view.l && o.x - rad <= view.r && o.y + rad >= view.t && o.y - rad <= view.b;
     });
     if (house) {
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, p.width, p.height); ctx.clip();
+      drawTerrain(ctx, p.terrain ?? [], view); ctx.restore();
       list.sort((a, b) => Number(!!a.tree) - Number(!!b.tree) || a.y - b.y); // copas acima das construções
       ctx.fillStyle = `rgba(30,18,8,${p.shadow ?? 0.4})`;
       ctx.beginPath(); for (const o of list) shadowPath(ctx, o, sun); ctx.fill();

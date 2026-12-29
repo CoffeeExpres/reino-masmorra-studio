@@ -14,5 +14,6 @@ export function resizeMap(p: MapProject, e: Edges): { project: MapProject; left:
     if (was && (x < 0 || y < 0 || x > width || y > height)) throw new Error(`Redimensionar deixaria "${o.name}" fora do mapa.`);
     return { ...o, x, y };
   });
-  return { project: { ...p, width, height, objects }, left, top };
+  const terrain = p.terrain?.map(k => ({ ...k, pts: k.pts.map((v, i) => v + (i % 2 ? top : left)) }));
+  return { project: { ...p, width, height, objects, ...(terrain && { terrain }) }, left, top };
 }

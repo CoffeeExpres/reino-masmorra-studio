@@ -69,3 +69,13 @@ test('árvore: seleção e JSON', () => {
   const p = createProject(); p.objects.push(o);
   assert.deepEqual(parseProject(JSON.stringify(p)).objects[0], o);
 });
+import { listSaves, writeSave, readSave, deleteSave } from '../dist/saves.js';
+test('vários saves com terreno; redimensionar desloca o terreno', () => {
+  const m = new Map(), s = { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
+  const p = createProject(1280, 1280); p.terrain = [{ t: 'agua', r: 32, pts: [10, 20] }];
+  writeSave(s, 'A', p); writeSave(s, 'B', createProject()); writeSave(s, 'A', p);
+  assert.deepEqual(listSaves(s).map(x => x.name), ['A', 'B']);
+  assert.deepEqual(readSave(s, 'A').terrain, p.terrain);
+  deleteSave(s, 'A'); assert.equal(listSaves(s).length, 1);
+  assert.deepEqual(resizeMap(p, { left: 64, top: 64, right: 0, bottom: 0 }).project.terrain[0].pts, [74, 84]);
+});

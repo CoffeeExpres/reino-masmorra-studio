@@ -27,12 +27,34 @@ function walls(ctx: Ctx, part: Part, H: number, sun: number, door: boolean, o_wa
     for (let k = 0; k < Math.max(part.round ? 1 : 0, n); k++) {
       const t = (k + .5) / Math.max(1, n), x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
       for (let f = 0; f < floors; f++) {
-        const isDoor = door && f === 0 && k === n >> 1 && ny > .7;
-        ctx.fillStyle = isDoor ? '#4a2c17' : '#2f3a40';
-        ctx.fillRect(x - 5, y - fh * f - fh * (isDoor ? .75 : .72), 10, fh * (isDoor ? .75 : .48));
+        const isDoor = door && f === 0 && k === n >> 1 && ny > .7, base = y - fh * f;
+        opening(ctx, x, base, fh, isDoor, o_wall === 'pedra');
       }
     }
   });
+}
+/** Porta ou janela com moldura; arqueada em paredes de pedra. */
+function opening(g: Ctx, x: number, base: number, fh: number, door: boolean, arch: boolean) {
+  const w = door ? 14 : 11, h = fh * (door ? .82 : .52), y = base - (door ? 0 : fh * .24) - h;
+  const shape = (pad: number, color: string) => {
+    g.fillStyle = color; g.beginPath();
+    if (arch) { g.moveTo(x - w / 2 - pad, y + h + pad); g.arc(x, y + w / 2, w / 2 + pad, Math.PI, 0); g.lineTo(x + w / 2 + pad, y + h + pad); }
+    else g.rect(x - w / 2 - pad, y - pad, w + pad * 2, h + pad * 2);
+    g.fill();
+  };
+  const box = (color: string, bx: number, by: number, bw: number, bh: number) => { g.fillStyle = color; g.fillRect(bx, by, bw, bh); };
+  shape(1.6, arch ? '#c9c2b2' : '#3b2414'); // moldura
+  shape(0, door ? '#6b3f1f' : '#33506a');
+  if (door) {
+    for (let i = 1; i < 4; i++) box('#3b2414', x - w / 2 + i * w / 4, y + (arch ? 3 : 0), .8, h - (arch ? 3 : 0)); // tábuas
+    box('#2a2a2a', x - w / 2, y + h * .35, w * .6, 1.2); box('#2a2a2a', x - w / 2, y + h * .75, w * .6, 1.2); // dobradiças
+    box('#e3b23c', x + w * .2, y + h * .55, 2, 2); box('#b8b0a0', x - w / 2 - 2, base - 1.5, w + 4, 2.5); // maçaneta e degrau
+  } else {
+    box('rgba(255,220,140,.55)', x - w / 2 + 1, y + h * .5, w - 2, h * .45); // luz e vidro
+    box('#e8ddc4', x - .5, y, 1, h); box('#e8ddc4', x - w / 2, y + h * .48, w, 1);
+    box('#d8ccb0', x - w / 2 - 2, y + h + 1, w + 4, 2); // peitoril
+    if (!arch) for (const sx of [x - w / 2 - 6, x + w / 2 + 2]) { box('#5d7a4a', sx, y, 4, h); box('#38492c', sx, y + h * .3, 4, 1); box('#38492c', sx, y + h * .68, 4, 1); }
+  }
 }
 export function drawBuilding(ctx: Ctx, o: MapObject, sun: number, depth: number) {
   const parts = footprint(o).sort((a, b) => Math.max(...a.pts.map(p => p.y)) - Math.max(...b.pts.map(p => p.y)));
