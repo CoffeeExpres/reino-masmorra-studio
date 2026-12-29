@@ -84,3 +84,11 @@ test('ordem: relevo < casa < arbusto < árvore < pinheiro', () => {
   const r = [{ tree: 'montanha' }, {}, { tree: 'arbusto' }, { tree: 'comum' }, { tree: 'pinheiro' }].map(rank);
   assert.deepEqual(r, [0, 1, 2, 3, 4]);
 });
+import { makePath, nearPath } from '../dist/path.js';
+test('traçado: seleção pela linha, redimensionamento e JSON', () => {
+  const o = makePath('p', 'estrada', [{ x: 100, y: 100 }, { x: 500, y: 100 }, { x: 500, y: 500 }]);
+  assert.ok(nearPath(o, { x: 300, y: 90 })); assert.ok(!hitTest(o, { x: 200, y: 400 }));
+  const p = createProject(); p.objects.push(o);
+  assert.deepEqual(parseProject(JSON.stringify(p)).objects[0], o);
+  assert.ok(nearPath(resizeMap(p, { left: 128, top: 0, right: 0, bottom: 0 }).project.objects[0], { x: 228, y: 100 }));
+});

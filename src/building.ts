@@ -9,8 +9,7 @@ export function path(ctx: Ctx, pts: Point[], lift = 0) {
 }
 /** O topo sobe e estreita um pouco, deixando as duas laterais aparecerem. */
 function raise(part: Part, H: number) {
-  const xs = part.pts.map(p => p.x), span = Math.max(...xs) - Math.min(...xs);
-  const k = 1 - 2 * Math.min(H * 0.45, span * 0.12) / span;
+  const k = 1; // sem paredes laterais
   return { k, top: (p: Point) => ({ x: part.cx + (p.x - part.cx) * k, y: p.y - H }) };
 }
 const mix = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
@@ -19,7 +18,7 @@ function walls(ctx: Ctx, part: Part, H: number, sun: number, door: boolean, o_wa
   part.pts.forEach((a, i) => {
     const b = part.pts[(i + 1) % part.pts.length]!, len = Math.hypot(b.x - a.x, b.y - a.y);
     const nx = (b.y - a.y) / len, ny = (a.x - b.x) / len;
-    if (ny < -0.05) return; // fundos ficam escondidos
+    if (ny <= 0.05) return; // só as fachadas voltadas para baixo
     ctx.fillStyle = shade({ reboco: '#d3c29c', pedra: '#99948a', madeira: '#96683c' }[o_wall as 'reboco'], 0.75 + 0.3 * (nx * Math.cos(s) + ny * Math.sin(s)));
     ctx.beginPath(); path(ctx, [a, b, top(b), top(a)]); ctx.fill();
     const at = (t: number, up: number) => mix(mix(a, b, t), mix(top(a), top(b), t), up);
@@ -32,11 +31,6 @@ function walls(ctx: Ctx, part: Part, H: number, sun: number, door: boolean, o_wa
     }
     const floors = Math.max(1, Math.round(part.levels)), fh = H / floors;
     if (H < 8 || part.round && i % 3) return;
-    if (ny <= 0.35) { // lateral: janelas estreitas acompanhando a inclinação
-      ctx.fillStyle = '#2f4658';
-      for (let d = 36; d < len - 12; d += 44) { ctx.beginPath(); path(ctx, [at(d / len, .25), at((d + 12) / len, .25), at((d + 12) / len, .7), at(d / len, .7)]); ctx.fill(); }
-      return;
-    }
     const n = Math.max(1, Math.floor(len / 40));
     for (let k = 0; k < n; k++) for (let f = 0; f < floors; f++) {
       const isDoor = door && f === 0 && k === n >> 1, p = at((k + .5) / n, f / floors);

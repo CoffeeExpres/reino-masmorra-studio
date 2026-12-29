@@ -1,4 +1,5 @@
 import type { Camera, MapObject, Point } from './types.js';
+import { nearPath } from './path.js';
 import { footprint, LEVEL_PX } from './shapes.js';
 export const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 export const toWorld = (p: Point, c: Camera): Point => ({ x: p.x / c.zoom + c.x, y: p.y / c.zoom + c.y });
@@ -17,6 +18,7 @@ function inside(pts: Point[], p: Point) {
 }
 /** Vale para a base, as paredes e o telhado elevado. */
 export function hitTest(o: MapObject, p: Point, depth = 0): boolean {
+  if (o.path) return nearPath(o, p);
   return footprint(o).some(part => {
     const H = o.layer === 'superficie' ? part.levels * LEVEL_PX * depth : 0;
     return [0, .25, .5, .75, 1].some(f => inside(part.pts, { x: p.x, y: p.y + H * f }));

@@ -31,6 +31,8 @@ export function parseProject(json: string): MapProject {
   if (!d.objects.every((o: any) => o.tree === undefined || ['comum', 'pinheiro', 'cerejeira', 'seca', 'arbusto', 'montanha', 'colina'].includes(o.tree))) fail('árvores');
   if (d.terrain !== undefined && !(Array.isArray(d.terrain) && d.terrain.every((s: any) => s && ['grama', 'terra', 'pedra', 'areia', 'neve', 'agua', 'apagar'].includes(s.t) &&
     num(s.r, 4, 1000) && Array.isArray(s.pts) && s.pts.length >= 2 && s.pts.length % 2 === 0 && s.pts.every((v: unknown) => num(v))))) fail('terreno');
+  if (!d.objects.every((o: any) => o.path === undefined || ['estrada', 'rio', 'muralha', 'palicada'].includes(o.path) && num(o.thick, 4, 1000) &&
+    Array.isArray(o.pts) && o.pts.length >= 4 && o.pts.length % 2 === 0 && o.pts.every((v: unknown) => num(v, -1, 1)))) fail('traçados');
   return d as MapProject;
 }
 export class History {

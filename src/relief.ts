@@ -1,40 +1,56 @@
 import type { MapObject } from './types.js';
 const cache = new Map<string, HTMLCanvasElement>();
-/** Mapa de altura procedural com sombreamento pelo sol e curvas de nível. */
+type P = [number, number];
+/** Relevo ilustrado: picos facetados (montanha) ou morros macios (colina). */
 export function reliefSprite(o: MapObject, sun: number): HTMLCanvasElement {
   const key = [o.id, o.width, o.height, o.tree, Math.round(sun / 15), o.rotation].join();
   const hit = cache.get(key);
   if (hit) return hit;
-  const N = 160, c = document.createElement('canvas'), g = c.getContext('2d')!, img = g.createImageData(N, N);
-  c.width = c.height = N;
-  const seed = [...o.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 9973, 7);
-  const hash = (x: number, y: number) => { const v = Math.sin(x * 127.1 + y * 311.7 + seed) * 43758.5453; return v - Math.floor(v); };
-  const noise = (x: number, y: number) => {
-    const i = Math.floor(x), j = Math.floor(y), u = (x - i) ** 2 * (3 - 2 * (x - i)), v = (y - j) ** 2 * (3 - 2 * (y - j));
-    return (hash(i, j) * (1 - u) + hash(i + 1, j) * u) * (1 - v) + (hash(i, j + 1) * (1 - u) + hash(i + 1, j + 1) * u) * v;
-  };
-  const rocky = o.tree === 'montanha';
-  const height = (px: number, py: number) => {
-    const x = px / N * 2 - 1, y = py / N * 2 - 1;
-    const fall = Math.max(0, 1 - Math.hypot(x, y) * (0.85 + 0.5 * noise(x * 2 + 9, y * 2 + 9)));
-    if (!rocky) return fall ** 1.3 * (0.8 + 0.2 * noise(x * 4, y * 4)) * 0.55;
-    let ridge = 0;
-    for (let k = 0, f = 2.5, a = 0.55; k < 4; k++, f *= 2.1, a *= 0.5) ridge += a * (1 - Math.abs(noise(x * f, y * f) * 2 - 1));
-    return fall * (0.25 + ridge * 0.85);
-  };
+  let seed = [...o.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 99991, 7);
+  const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  const N = 512, c = document.createElement('canvas'), g = c.getContext('2d')!;
+  c.width = c.height = N; g.translate(N / 2, N / 2); g.lineJoin = g.lineCap = 'round';
   const s = (sun - o.rotation) * Math.PI / 180, lx = Math.cos(s), ly = Math.sin(s);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const h = height(x, y);
-    if (h <= 0.01) continue;
-    const dx = height(x + 1, y) - h, dy = height(x, y + 1) - h;
-    const light = Math.max(0.45, Math.min(1.45, 1 - (dx * lx + dy * ly) * (rocky ? 22 : 30)));
-    const base = !rocky ? [132, 152, 78] : h > 0.66 ? [235, 240, 244] : h > 0.22 ? [142, 134, 122] : [128, 136, 86];
-    const contour = Math.floor(h * 12) !== Math.floor(height(x + 1, y) * 12) || Math.floor(h * 12) !== Math.floor(height(x, y + 1) * 12);
-    const k = light * (contour ? 0.82 : 1), i = (y * N + x) * 4;
-    img.data.set([base[0]! * k, base[1]! * k, base[2]! * k, Math.min(255, h * 1800)], i);
+  const shape = (pts: P[], fill: string, stroke?: string, width = 2) => {
+    g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
+    g.fillStyle = fill; g.fill();
+    if (stroke) { g.strokeStyle = stroke; g.lineWidth = width; g.stroke(); }
+  };
+  const blob = (x: number, y: number, r: number, n: number, rough: number): P[] =>
+    Array.from({ length: n }, (_, i) => { const a = i / n * Math.PI * 2, d = r * (1 - rough + rnd() * rough * 2); return [x + Math.cos(a) * d, y + Math.sin(a) * d]; });
+  if (o.tree === 'montanha') {
+    const lit = lx <= 0 ? -1 : 1; // lado iluminado
+    for (const [x, base, hw, h] of [[-95, 40, 105, 150], [105, 55, 110, 165], [5, 110, 160, 290], [-125, 165, 100, 135], [125, 180, 105, 140]] as const) {
+      const apex: P = [x + (rnd() - .5) * 30, base - h];
+      const slope = (side: number): P[] => [1, 2, 3, 4, 5].map(i => {
+        const t = i / 5; return [apex[0] + (x + side * hw - apex[0]) * t + (i < 5 ? (rnd() - .5) * 18 : 0), apex[1] + (base - apex[1]) * t ** .85 + (i < 5 ? (rnd() - .5) * 16 : 0)];
+      });
+      const left = slope(-1), right = slope(1), ridge: P[] = [[apex[0] + (rnd() - .5) * 36, apex[1] + h * .35], [apex[0] + (rnd() - .5) * 50, apex[1] + h * .65], [x + (rnd() - .5) * 40, base + 8]];
+      shape([apex, ...left, [x, base + 12], ...right.slice().reverse()], lit < 0 ? '#7c6f62' : '#c5baa6');
+      shape([apex, ...ridge, ...left.slice().reverse()], lit < 0 ? '#c5baa6' : '#7c6f62'); // face esquerda
+      const snowL = left[1]!, snowR = right[1]!;
+      shape([apex, left[0]!, snowL, [apex[0] - hw * .12, snowL[1] - 14], ridge[0]!, [apex[0] + hw * .12, snowR[1] - 4], snowR, right[0]!], '#f4f1e8');
+      g.strokeStyle = '#453629'; g.lineWidth = 4; g.beginPath(); [...left.slice().reverse(), apex, ...right].forEach(([px, py], i) => i ? g.lineTo(px, py) : g.moveTo(px, py)); g.stroke();
+      g.lineWidth = 2; g.beginPath(); g.moveTo(...apex); for (const p of ridge) g.lineTo(...p); g.stroke();
+      for (let i = 2; i < 5; i++) { const [px, py] = (lit < 0 ? right : left)[i - 1]!; g.beginPath(); g.moveTo(px, py); g.lineTo((px + x) / 2, py + h * .14); g.stroke(); } // hachuras
+    }
+  } else {
+    for (const [x, y, r] of [[-75, -40, 130], [85, 5, 120], [-15, 80, 135]] as const) {
+      const outline = blob(x, y, r, 40, 0.04);
+      shape(blob(x - lx * 18, y - ly * 18, r, 40, 0.04), 'rgba(40,40,15,.22)');
+      const fill = g.createRadialGradient(x + lx * r * .4, y + ly * r * .4, 4, x, y, r);
+      fill.addColorStop(0, '#b9c878'); fill.addColorStop(.6, '#8fa551'); fill.addColorStop(1, '#6d8440');
+      g.beginPath(); outline.forEach(([px, py], i) => i ? g.lineTo(px, py) : g.moveTo(px, py)); g.closePath();
+      g.fillStyle = fill; g.fill(); g.strokeStyle = '#526630'; g.lineWidth = 3; g.stroke();
+      g.strokeStyle = 'rgba(60,75,30,.55)'; g.lineWidth = 2.5; // hachuras no lado da sombra
+      for (let i = 0; i < 26; i++) {
+        const a = s + Math.PI + (rnd() - .5) * 2.4, d = r * (.45 + rnd() * .45);
+        const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d;
+        g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(a) * 15, py + Math.sin(a) * 15); g.stroke();
+      }
+    }
   }
-  g.putImageData(img, 0, 0);
-  if (cache.size > 80) cache.delete(cache.keys().next().value!);
+  if (cache.size > 60) cache.delete(cache.keys().next().value!);
   cache.set(key, c);
   return c;
 }

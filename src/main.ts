@@ -6,6 +6,7 @@ import { TEMPLATES, type Template } from './library.js';
 import { drawBuilding } from './building.js';
 import { deleteSave, listSaves, readSave, writeSave } from './saves.js';
 import { isRelief, rank } from './shapes.js';
+import { makePath, smooth, PATHS } from './path.js';
 import { render } from './render.js';
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
@@ -61,6 +62,21 @@ function library() {
     row.append(b, del); return row;
   }));
 }
+let draft: Point[] = [];
+function finishPath() {
+  const kind = $('via').value as NonNullable<MapObject['path']>;
+  if (draft.length > 1) {
+    history.push(project);
+    const o = makePath(newId(), kind, draft); project.objects.push(o); selected = o.id;
+    status(`${PATHS[kind].name} criada. Use Selecionar para mover ou excluir.`);
+  }
+  draft = []; refresh();
+}
+function drawDraft() {
+  ctx.strokeStyle = ctx.fillStyle = '#146c5a'; ctx.lineWidth = 3 / cam.zoom; ctx.beginPath();
+  smooth(draft).forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke();
+  for (const p of draft) { ctx.beginPath(); ctx.arc(p.x, p.y, 7 / cam.zoom, 0, 7); ctx.fill(); }
+}
 function draw() {
   if (queued) return;
   queued = true;
@@ -70,6 +86,7 @@ function draw() {
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
     render(ctx, project, cam, selected, w, h, dpr);
     if (tool === 'mapa') drawHandles();
+    if (tool === 'tracar') drawDraft();
   });
 }
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -79,7 +96,7 @@ const status = (t: string) => { $('status').textContent = t; };
 function refresh() {
   const o = current();
   $('props').hidden = !o;
-  $('casaprops').hidden = !!o?.tree;
+  $('casaprops').hidden = !!(o?.tree || o?.path);
   if (o) { $('nome').value = o.name; $('larg').value = String(o.width); $('comp').value = String(o.height); $('rot').value = String(o.rotation); $('cor').value = o.color; }
   if (o) { $('telhado').value = o.roof ?? 'duas'; $('formato').value = o.shape ?? 'retangulo'; $('andares').value = String(o.floors ?? 1); $('parede').value = o.wall ?? 'reboco'; $('pobj').value = String(o.depth ?? ''); }
   $('sol').value = String(project.sun ?? 225); $('sombra').value = String(project.shadow ?? 0.4);
@@ -131,10 +148,16 @@ canvas.onpointerdown = e => {
   if (e.button > 1) return; // só botão esquerdo, botão do meio (câmera) e toque
   canvas.setPointerCapture(e.pointerId);
   const s = pos(e); pointers.set(e.pointerId, s);
-  if (pointers.size > 1) { grip = null; if (drag?.added) { project = history.undo(project); selected = null; refresh(); } drag = null; return; }
+  if (pointers.size > 1) { grip = null; if (drag?.added) { if (tool === 'tracar') draft.pop(); else { project = history.undo(project); selected = null; } refresh(); } drag = null; return; }
   const w = toWorld(s, cam);
   drag = { last: s, offset: { x: 0, y: 0 }, saved: false };
   if (e.button === 1 || tool === 'mover' || tool === 'nenhum') return;
+  if (tool === 'tracar') {
+    if (!editable('superficie')) return status('Superfície travada ou oculta.');
+    const last = draft[draft.length - 1];
+    if (!last || Math.hypot(w.x - last.x, w.y - last.y) * cam.zoom > 8) { draft.push(w); drag.added = true; }
+    return draw();
+  }
   if (tool === 'pintar') {
     if (!editable('superficie')) return status('Superfície travada ou oculta.');
     history.push(project);
@@ -154,7 +177,7 @@ canvas.onpointerdown = e => {
     const c = project.grid.size, token = active === 'tokens', at = token ? snap(w) : w;
     const kind = $('especie').value as NonNullable<MapObject['tree']>;
     const side = Math.round(c * ({ arbusto: 1, montanha: 9, colina: 6, pinheiro: 2.4 }[kind as 'arbusto'] ?? 2) * (0.85 + Math.random() * 0.4));
-    const o: MapObject = planting ? { id: newId(), layer: 'superficie', name: $<HTMLSelectElement>('especie').selectedOptions[0]!.text, ...w, width: side, height: side, rotation: Math.floor(Math.random() * 360), color: '#4a7d34', tree: kind }
+    const o: MapObject = planting ? { id: newId(), layer: 'superficie', name: $<HTMLSelectElement>('especie').selectedOptions[0]!.text, ...w, width: side, height: side, rotation: kind === 'montanha' ? 0 : Math.floor(Math.random() * 360), color: '#4a7d34', tree: kind }
       : model && !token ? place(model, w) : { id: newId(), layer: active, name: token ? 'Token' : active === 'subsolo' ? 'Sala' : 'Casa', ...at,
       width: token ? c * 0.85 : c * 3, height: token ? c * 0.85 : c * 2, rotation: 0, roof: Math.random() < 0.5 ? 'duas' : 'quatro',
       color: token ? '#8b2f2f' : active === 'subsolo' ? '#4b4a55' : ['#b4532f', '#a8462a', '#5b5560', '#8a5a36'][Math.floor(Math.random() * 4)]! };
@@ -203,14 +226,16 @@ canvas.addEventListener('wheel', e => { e.preventDefault(); cam = zoomAt(cam, po
 
 const toolButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-tool]'));
 function neutral(text: string) {
-  tool = 'nenhum'; model = null; planting = false; selected = null; grip = null; $('bioma').hidden = $('pincel').hidden = true;
+  tool = 'nenhum'; model = null; planting = false; selected = null; grip = null; draft = []; $('via').hidden = $('concluir').hidden = true; $('bioma').hidden = $('pincel').hidden = true;
   $('biblioteca').hidden = true; $('especie').hidden = true; canvas.style.cursor = 'grab';
   toolButtons.forEach(x => x.ariaPressed = 'false');
   refresh(); status(text);
 }
 for (const b of toolButtons) b.onclick = () => {
   if (b.ariaPressed === 'true') return neutral('Nenhuma ferramenta ativa. Arraste para mover o mapa.');
-  tool = b.dataset.tool!; planting = !!b.dataset.tree; $('especie').hidden = !planting;
+  tool = b.dataset.tool!; planting = !!b.dataset.tree; $('especie').hidden = !planting; draft = [];
+  $('via').hidden = $('concluir').hidden = tool !== 'tracar';
+  if (tool === 'tracar') { active = 'superficie'; selected = null; }
   $('bioma').hidden = $('pincel').hidden = tool !== 'pintar';
   if (tool === 'pintar') { active = 'superficie'; selected = null; }
   toolButtons.forEach(x => x.ariaPressed = String(x === b));
@@ -223,6 +248,7 @@ for (const b of toolButtons) b.onclick = () => {
   const layer = project.layers.find(l => l.id === active)!;
   status(tool === 'mover' ? 'Arraste o mapa para mover a câmera.'
     : tool === 'selecionar' ? 'Clique num objeto e arraste.'
+    : tool === 'tracar' ? 'Toque para marcar os pontos e depois em Concluir.'
     : tool === 'pintar' ? 'Arraste no mapa para pintar o terreno.'
     : tool === 'mapa' ? 'Arraste uma alça amarela ou digite o novo tamanho.'
     : editable(active) ? `Clique no mapa para adicionar em ${layer.name}.`
@@ -257,6 +283,8 @@ $('aplicar').onclick = () => {
   const a = +$('ancora').value; // fração do crescimento que vai para esquerda/cima
   applySize({ left: dw * a, right: dw * (1 - a), top: dh * a, bottom: dh * (1 - a) });
 };
+$('concluir').onclick = finishPath;
+canvas.ondblclick = () => { if (tool === 'tracar') finishPath(); };
 $('nome').onchange = () => edit(o => o.name = $('nome').value);
 $('cor').onchange = () => edit(o => o.color = $('cor').value);
 $('larg').onchange = () => edit(o => o.width = within($('larg').value, 1, o.width));

@@ -21,13 +21,13 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
 @media(max-height:500px){header{padding:3px}aside{top:49px;left:auto;width:17rem;max-height:none}}
 </style></head><body>
 <header><button id="menu">Painel</button>
-<button data-tool="selecionar" aria-pressed="true">Selecionar</button><button data-tool="inserir" data-add="superficie">Casa / sala</button><button data-tool="inserir" data-add="tokens">Adicionar token</button><button data-tool="inserir" data-add="superficie" data-tree="1">Natureza</button><select id="especie" aria-label="Espécie" hidden><option value="comum">Árvore comum</option><option value="cerejeira">Cerejeira</option><option value="pinheiro">Pinheiro</option><option value="seca">Árvore seca</option><option value="arbusto">Arbusto</option><option value="montanha">Montanha</option><option value="colina">Colina</option></select><button data-tool="pintar">Terreno</button><select id="bioma" aria-label="Terreno" hidden><option value="grama">Grama</option><option value="terra">Terra</option><option value="pedra">Pedra</option><option value="areia">Areia</option><option value="neve">Neve</option><option value="agua">Água</option><option value="apagar">Apagar terreno</option></select><select id="pincel" aria-label="Pincel" hidden><option value="32">Pincel fino</option><option value="96" selected>Pincel médio</option><option value="256">Pincel grande</option><option value="640">Pincel enorme</option></select><button data-tool="mover">Mover câmera</button>
+<button data-tool="selecionar" aria-pressed="true">Selecionar</button><button data-tool="inserir" data-add="superficie">Casa / sala</button><button data-tool="inserir" data-add="tokens">Adicionar token</button><button data-tool="inserir" data-add="superficie" data-tree="1">Natureza</button><select id="especie" aria-label="Espécie" hidden><option value="comum">Árvore comum</option><option value="cerejeira">Cerejeira</option><option value="pinheiro">Pinheiro</option><option value="seca">Árvore seca</option><option value="arbusto">Arbusto</option><option value="montanha">Montanha</option><option value="colina">Colina</option></select><button data-tool="pintar">Terreno</button><select id="bioma" aria-label="Terreno" hidden><option value="grama">Grama</option><option value="terra">Terra</option><option value="pedra">Pedra</option><option value="areia">Areia</option><option value="neve">Neve</option><option value="agua">Água</option><option value="apagar">Apagar terreno</option></select><select id="pincel" aria-label="Pincel" hidden><option value="32">Pincel fino</option><option value="96" selected>Pincel médio</option><option value="256">Pincel grande</option><option value="640">Pincel enorme</option></select><button data-tool="tracar">Traçar</button><select id="via" aria-label="Tipo de traçado" hidden><option value="estrada">Estrada</option><option value="rio">Rio</option><option value="muralha">Muralha</option><option value="palicada">Paliçada</option></select><button id="concluir" hidden>Concluir</button><button data-tool="mover">Mover câmera</button>
 <button data-tool="inserir" data-lib="1">Biblioteca</button><button data-tool="mapa">Redimensionar mapa</button><button id="centralizar">Centralizar</button><button id="desfazer">Desfazer</button><button id="refazer">Refazer</button>
 <button id="abrirsaves">Saves</button><button id="exportar">Exportar JSON</button>
 <label class="arq">Importar JSON<input id="arquivo" type="file" accept=".json,application/json"></label></header>
 <main><canvas id="mapa" aria-label="Mapa"></canvas></main>
 <aside id="painel" class="fechado">
-<div id="status" role="status">Versão 9. Escolha Casa / sala ou token. Clique, ou arraste para definir o tamanho da casa.</div>
+<div id="status" role="status">Versão 10. Escolha Casa / sala ou token. Clique, ou arraste para definir o tamanho da casa.</div>
 <div id="biblioteca" hidden><label>Categoria<select id="categoria"></select></label><div id="modelos"></div></div>
 <div id="camadas"></div>
 <div id="props" hidden>
@@ -46,6 +46,114 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
 <script>addEventListener('DOMContentLoaded', () => {
 "use strict";
 (() => {
+  // dist/path.js
+  var PATHS = {
+    estrada: { name: "Estrada", width: 64 },
+    rio: { name: "Rio", width: 96 },
+    muralha: { name: "Muralha", width: 40 },
+    palicada: { name: "Pali\xE7ada", width: 22 }
+  };
+  function makePath(id, kind, points) {
+    const xs = points.map((p) => p.x), ys = points.map((p) => p.y), l = Math.min(...xs), t2 = Math.min(...ys);
+    const width = Math.max(1, Math.max(...xs) - l), height = Math.max(1, Math.max(...ys) - t2), x = l + width / 2, y = t2 + height / 2;
+    return {
+      id,
+      layer: "superficie",
+      name: PATHS[kind].name,
+      x,
+      y,
+      width,
+      height,
+      rotation: 0,
+      color: "#8a5a36",
+      path: kind,
+      thick: PATHS[kind].width,
+      pts: points.flatMap((p) => [(p.x - x) / width, (p.y - y) / height])
+    };
+  }
+  function pathPoints(o) {
+    const a = o.rotation * Math.PI / 180, q = o.pts ?? [], out = [];
+    for (let i = 0; i + 1 < q.length; i += 2) {
+      const x = q[i] * o.width, y = q[i + 1] * o.height;
+      out.push({ x: o.x + x * Math.cos(a) - y * Math.sin(a), y: o.y + x * Math.sin(a) + y * Math.cos(a) });
+    }
+    return out;
+  }
+  function smooth(p) {
+    if (p.length < 3)
+      return p;
+    const out = [p[0]];
+    for (let i = 0; i < p.length - 1; i++) {
+      const a = p[i - 1] ?? p[i], b = p[i], c = p[i + 1], d = p[i + 2] ?? c;
+      for (let t2 = 1 / 12; t2 <= 1.001; t2 += 1 / 12) {
+        const f = (k) => 0.5 * (2 * b[k] + (c[k] - a[k]) * t2 + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t2 * t2 + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t2 ** 3);
+        out.push({ x: f("x"), y: f("y") });
+      }
+    }
+    return out;
+  }
+  var curve = (o) => o.path === "estrada" || o.path === "rio" ? smooth(pathPoints(o)) : pathPoints(o);
+  function nearPath(o, p) {
+    const c = curve(o);
+    return c.some((a, i) => {
+      const b = c[i + 1] ?? a, dx = b.x - a.x, dy = b.y - a.y;
+      const t2 = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(p.x - a.x - dx * t2, p.y - a.y - dy * t2) <= (o.thick ?? 40) / 2 + 10;
+    });
+  }
+  function drawPath(g, o, sun) {
+    const c = curve(o), w = o.thick ?? 40, s = sun * Math.PI / 180;
+    const line = (width, color, dash = [], dx = 0, dy = 0) => {
+      g.strokeStyle = color;
+      g.lineWidth = width;
+      g.setLineDash(dash);
+      g.beginPath();
+      c.forEach((p, i) => i ? g.lineTo(p.x + dx, p.y + dy) : g.moveTo(p.x + dx, p.y + dy));
+      g.stroke();
+    };
+    g.save();
+    g.lineCap = g.lineJoin = "round";
+    if (o.path === "rio") {
+      line(w + 16, "#6b5a3c");
+      line(w, "#4f9bac");
+      line(w * 0.55, "#67b0bd");
+      line(2, "#b5dde0", [18, 34]);
+    } else if (o.path === "estrada") {
+      line(w + 10, "#8a6f47");
+      line(w, "#c3a877");
+      line(w * 0.7, "#a89a80", [13, 9]);
+      line(w * 0.3, "#bfb298", [9, 15]);
+    } else {
+      const wood = o.path === "palicada";
+      line(w, "rgba(30,18,8,.35)", [], -Math.cos(s) * 18, -Math.sin(s) * 18);
+      line(w + 4, wood ? "#3b2414" : "#4d4a44");
+      line(w, wood ? "#8a5a36" : "#9a958a");
+      line(w, wood ? "#5d3a20" : "#85807a", wood ? [3, 11] : [2, 22]);
+      if (!wood)
+        line(w * 0.55, "#b3aea2");
+      g.setLineDash([]);
+      for (const p of pathPoints(o)) {
+        g.fillStyle = wood ? "#6d4526" : "#8f8a80";
+        g.strokeStyle = "#3d3a35";
+        g.lineWidth = 3;
+        g.beginPath();
+        g.arc(p.x, p.y, w * (wood ? 0.65 : 0.95), 0, 7);
+        g.fill();
+        g.stroke();
+        if (!wood) {
+          g.strokeStyle = "#c4bfb3";
+          g.lineWidth = 6;
+          g.setLineDash([7, 6]);
+          g.beginPath();
+          g.arc(p.x, p.y, w * 0.72, 0, 7);
+          g.stroke();
+          g.setLineDash([]);
+        }
+      }
+    }
+    g.restore();
+  }
+
   // dist/shapes.js
   var RECTS = {
     retangulo: [[0, 0, 1, 1, 1]],
@@ -57,6 +165,8 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
   function footprint(o) {
     const a = o.rotation * Math.PI / 180, floors = o.floors ?? 1;
     const world = (x, y) => ({ x: o.x + x * Math.cos(a) - y * Math.sin(a), y: o.y + x * Math.sin(a) + y * Math.cos(a) });
+    if (o.path)
+      return [{ pts: [world(-o.width / 2, -o.height / 2), world(o.width / 2, -o.height / 2), world(o.width / 2, o.height / 2), world(-o.width / 2, o.height / 2)], cx: o.x, cy: o.y, w: o.width, h: o.height, levels: 0, round: false }];
     if (o.tree || o.shape === "torre") {
       const pts = Array.from({ length: 16 }, (_, i) => world(Math.cos(i * Math.PI / 8) * o.width / 2, Math.sin(i * Math.PI / 8) * o.height / 2));
       return [{ pts, cx: o.x, cy: o.y, w: o.width, h: o.height, levels: o.tree ? 0 : floors + 1, round: true }];
@@ -70,7 +180,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
   }
   var LEVEL_PX = 48;
   var isRelief = (o) => o.tree === "montanha" || o.tree === "colina";
-  var rank = (o) => isRelief(o) ? 0 : !o.tree ? 1 : o.tree === "arbusto" ? 2 : o.tree === "pinheiro" ? 4 : 3;
+  var rank = (o) => o.path ? { rio: 0.2, estrada: 0.4, muralha: 1.5, palicada: 1.5 }[o.path] : isRelief(o) ? 0 : !o.tree ? 1 : o.tree === "arbusto" ? 2 : o.tree === "pinheiro" ? 4 : 3;
 
   // dist/math.js
   var clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -89,6 +199,8 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     return hit;
   }
   function hitTest(o, p, depth = 0) {
+    if (o.path)
+      return nearPath(o, p);
     return footprint(o).some((part) => {
       const H = o.layer === "superficie" ? part.levels * LEVEL_PX * depth : 0;
       return [0, 0.25, 0.5, 0.75, 1].some((f) => inside(part.pts, { x: p.x, y: p.y + H * f }));
@@ -175,6 +287,8 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
       fail("\xE1rvores");
     if (d.terrain !== void 0 && !(Array.isArray(d.terrain) && d.terrain.every((s) => s && ["grama", "terra", "pedra", "areia", "neve", "agua", "apagar"].includes(s.t) && num(s.r, 4, 1e3) && Array.isArray(s.pts) && s.pts.length >= 2 && s.pts.length % 2 === 0 && s.pts.every((v) => num(v)))))
       fail("terreno");
+    if (!d.objects.every((o) => o.path === void 0 || ["estrada", "rio", "muralha", "palicada"].includes(o.path) && num(o.thick, 4, 1e3) && Array.isArray(o.pts) && o.pts.length >= 4 && o.pts.length % 2 === 0 && o.pts.every((v) => num(v, -1, 1))))
+      fail("tra\xE7ados");
     return d;
   }
   var History = class {
@@ -430,8 +544,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     ctx2.closePath();
   }
   function raise(part, H) {
-    const xs = part.pts.map((p) => p.x), span = Math.max(...xs) - Math.min(...xs);
-    const k = 1 - 2 * Math.min(H * 0.45, span * 0.12) / span;
+    const k = 1;
     return { k, top: (p) => ({ x: part.cx + (p.x - part.cx) * k, y: p.y - H }) };
   }
   var mix = (a, b, t2) => ({ x: a.x + (b.x - a.x) * t2, y: a.y + (b.y - a.y) * t2 });
@@ -440,7 +553,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     part.pts.forEach((a, i) => {
       const b = part.pts[(i + 1) % part.pts.length], len = Math.hypot(b.x - a.x, b.y - a.y);
       const nx = (b.y - a.y) / len, ny = (a.x - b.x) / len;
-      if (ny < -0.05)
+      if (ny <= 0.05)
         return;
       ctx2.fillStyle = shade({ reboco: "#d3c29c", pedra: "#99948a", madeira: "#96683c" }[o_wall], 0.75 + 0.3 * (nx * Math.cos(s) + ny * Math.sin(s)));
       ctx2.beginPath();
@@ -469,15 +582,6 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
       const floors = Math.max(1, Math.round(part.levels)), fh = H / floors;
       if (H < 8 || part.round && i % 3)
         return;
-      if (ny <= 0.35) {
-        ctx2.fillStyle = "#2f4658";
-        for (let d = 36; d < len - 12; d += 44) {
-          ctx2.beginPath();
-          path(ctx2, [at(d / len, 0.25), at((d + 12) / len, 0.25), at((d + 12) / len, 0.7), at(d / len, 0.7)]);
-          ctx2.fill();
-        }
-        return;
-      }
       const n = Math.max(1, Math.floor(len / 40));
       for (let k = 0; k < n; k++)
         for (let f = 0; f < floors; f++) {
@@ -682,43 +786,90 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     const hit = cache2.get(key);
     if (hit)
       return hit;
-    const N = 160, c = document.createElement("canvas"), g = c.getContext("2d"), img = g.createImageData(N, N);
+    let seed = [...o.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 99991, 7);
+    const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    const N = 512, c = document.createElement("canvas"), g = c.getContext("2d");
     c.width = c.height = N;
-    const seed = [...o.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 9973, 7);
-    const hash = (x, y) => {
-      const v = Math.sin(x * 127.1 + y * 311.7 + seed) * 43758.5453;
-      return v - Math.floor(v);
-    };
-    const noise = (x, y) => {
-      const i = Math.floor(x), j = Math.floor(y), u = (x - i) ** 2 * (3 - 2 * (x - i)), v = (y - j) ** 2 * (3 - 2 * (y - j));
-      return (hash(i, j) * (1 - u) + hash(i + 1, j) * u) * (1 - v) + (hash(i, j + 1) * (1 - u) + hash(i + 1, j + 1) * u) * v;
-    };
-    const rocky = o.tree === "montanha";
-    const height = (px, py) => {
-      const x = px / N * 2 - 1, y = py / N * 2 - 1;
-      const fall = Math.max(0, 1 - Math.hypot(x, y) * (0.85 + 0.5 * noise(x * 2 + 9, y * 2 + 9)));
-      if (!rocky)
-        return fall ** 1.3 * (0.8 + 0.2 * noise(x * 4, y * 4)) * 0.55;
-      let ridge = 0;
-      for (let k = 0, f = 2.5, a = 0.55; k < 4; k++, f *= 2.1, a *= 0.5)
-        ridge += a * (1 - Math.abs(noise(x * f, y * f) * 2 - 1));
-      return fall * (0.25 + ridge * 0.85);
-    };
+    g.translate(N / 2, N / 2);
+    g.lineJoin = g.lineCap = "round";
     const s = (sun - o.rotation) * Math.PI / 180, lx = Math.cos(s), ly = Math.sin(s);
-    for (let y = 0; y < N; y++)
-      for (let x = 0; x < N; x++) {
-        const h = height(x, y);
-        if (h <= 0.01)
-          continue;
-        const dx = height(x + 1, y) - h, dy = height(x, y + 1) - h;
-        const light = Math.max(0.45, Math.min(1.45, 1 - (dx * lx + dy * ly) * (rocky ? 22 : 30)));
-        const base = !rocky ? [132, 152, 78] : h > 0.66 ? [235, 240, 244] : h > 0.22 ? [142, 134, 122] : [128, 136, 86];
-        const contour = Math.floor(h * 12) !== Math.floor(height(x + 1, y) * 12) || Math.floor(h * 12) !== Math.floor(height(x, y + 1) * 12);
-        const k = light * (contour ? 0.82 : 1), i = (y * N + x) * 4;
-        img.data.set([base[0] * k, base[1] * k, base[2] * k, Math.min(255, h * 1800)], i);
+    const shape = (pts, fill, stroke, width = 2) => {
+      g.beginPath();
+      pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+      g.closePath();
+      g.fillStyle = fill;
+      g.fill();
+      if (stroke) {
+        g.strokeStyle = stroke;
+        g.lineWidth = width;
+        g.stroke();
       }
-    g.putImageData(img, 0, 0);
-    if (cache2.size > 80)
+    };
+    const blob = (x, y, r, n, rough) => Array.from({ length: n }, (_, i) => {
+      const a = i / n * Math.PI * 2, d = r * (1 - rough + rnd() * rough * 2);
+      return [x + Math.cos(a) * d, y + Math.sin(a) * d];
+    });
+    if (o.tree === "montanha") {
+      const lit = lx <= 0 ? -1 : 1;
+      for (const [x, base, hw, h] of [[-95, 40, 105, 150], [105, 55, 110, 165], [5, 110, 160, 290], [-125, 165, 100, 135], [125, 180, 105, 140]]) {
+        const apex = [x + (rnd() - 0.5) * 30, base - h];
+        const slope = (side) => [1, 2, 3, 4, 5].map((i) => {
+          const t2 = i / 5;
+          return [apex[0] + (x + side * hw - apex[0]) * t2 + (i < 5 ? (rnd() - 0.5) * 18 : 0), apex[1] + (base - apex[1]) * t2 ** 0.85 + (i < 5 ? (rnd() - 0.5) * 16 : 0)];
+        });
+        const left = slope(-1), right = slope(1), ridge = [[apex[0] + (rnd() - 0.5) * 36, apex[1] + h * 0.35], [apex[0] + (rnd() - 0.5) * 50, apex[1] + h * 0.65], [x + (rnd() - 0.5) * 40, base + 8]];
+        shape([apex, ...left, [x, base + 12], ...right.slice().reverse()], lit < 0 ? "#7c6f62" : "#c5baa6");
+        shape([apex, ...ridge, ...left.slice().reverse()], lit < 0 ? "#c5baa6" : "#7c6f62");
+        const snowL = left[1], snowR = right[1];
+        shape([apex, left[0], snowL, [apex[0] - hw * 0.12, snowL[1] - 14], ridge[0], [apex[0] + hw * 0.12, snowR[1] - 4], snowR, right[0]], "#f4f1e8");
+        g.strokeStyle = "#453629";
+        g.lineWidth = 4;
+        g.beginPath();
+        [...left.slice().reverse(), apex, ...right].forEach(([px, py], i) => i ? g.lineTo(px, py) : g.moveTo(px, py));
+        g.stroke();
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(...apex);
+        for (const p of ridge)
+          g.lineTo(...p);
+        g.stroke();
+        for (let i = 2; i < 5; i++) {
+          const [px, py] = (lit < 0 ? right : left)[i - 1];
+          g.beginPath();
+          g.moveTo(px, py);
+          g.lineTo((px + x) / 2, py + h * 0.14);
+          g.stroke();
+        }
+      }
+    } else {
+      for (const [x, y, r] of [[-75, -40, 130], [85, 5, 120], [-15, 80, 135]]) {
+        const outline = blob(x, y, r, 40, 0.04);
+        shape(blob(x - lx * 18, y - ly * 18, r, 40, 0.04), "rgba(40,40,15,.22)");
+        const fill = g.createRadialGradient(x + lx * r * 0.4, y + ly * r * 0.4, 4, x, y, r);
+        fill.addColorStop(0, "#b9c878");
+        fill.addColorStop(0.6, "#8fa551");
+        fill.addColorStop(1, "#6d8440");
+        g.beginPath();
+        outline.forEach(([px, py], i) => i ? g.lineTo(px, py) : g.moveTo(px, py));
+        g.closePath();
+        g.fillStyle = fill;
+        g.fill();
+        g.strokeStyle = "#526630";
+        g.lineWidth = 3;
+        g.stroke();
+        g.strokeStyle = "rgba(60,75,30,.55)";
+        g.lineWidth = 2.5;
+        for (let i = 0; i < 26; i++) {
+          const a = s + Math.PI + (rnd() - 0.5) * 2.4, d = r * (0.45 + rnd() * 0.45);
+          const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d;
+          g.beginPath();
+          g.moveTo(px, py);
+          g.lineTo(px + Math.cos(a) * 15, py + Math.sin(a) * 15);
+          g.stroke();
+        }
+      }
+    }
+    if (cache2.size > 60)
       cache2.delete(cache2.keys().next().value);
     cache2.set(key, c);
     return c;
@@ -851,7 +1002,9 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
           }
       }
       for (const o of list) {
-        if (o.tree) {
+        if (o.path)
+          drawPath(ctx2, o, sun);
+        else if (o.tree) {
           ctx2.save();
           ctx2.translate(o.x, o.y);
           ctx2.rotate(o.rotation * Math.PI / 180);
@@ -890,7 +1043,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
   }
   function shadowPath(ctx2, o, sun) {
     const s = sun * Math.PI / 180;
-    if (isRelief(o))
+    if (isRelief(o) || o.path)
       return;
     if (o.tree) {
       const off = o.tree === "pinheiro" ? 0.34 : o.tree === "arbusto" ? 0.08 : 0.18;
@@ -1032,6 +1185,31 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
       return row;
     }));
   }
+  var draft = [];
+  function finishPath() {
+    const kind = $("via").value;
+    if (draft.length > 1) {
+      history.push(project);
+      const o = makePath(newId(), kind, draft);
+      project.objects.push(o);
+      selected = o.id;
+      status(`${PATHS[kind].name} criada. Use Selecionar para mover ou excluir.`);
+    }
+    draft = [];
+    refresh();
+  }
+  function drawDraft() {
+    ctx.strokeStyle = ctx.fillStyle = "#146c5a";
+    ctx.lineWidth = 3 / cam.zoom;
+    ctx.beginPath();
+    smooth(draft).forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+    ctx.stroke();
+    for (const p of draft) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 7 / cam.zoom, 0, 7);
+      ctx.fill();
+    }
+  }
   function draw() {
     if (queued)
       return;
@@ -1046,6 +1224,8 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
       render(ctx, project, cam, selected, w, h, dpr);
       if (tool === "mapa")
         drawHandles();
+      if (tool === "tracar")
+        drawDraft();
     });
   }
   var newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -1057,7 +1237,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
   function refresh() {
     const o = current();
     $("props").hidden = !o;
-    $("casaprops").hidden = !!o?.tree;
+    $("casaprops").hidden = !!(o?.tree || o?.path);
     if (o) {
       $("nome").value = o.name;
       $("larg").value = String(o.width);
@@ -1159,8 +1339,12 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     if (pointers.size > 1) {
       grip = null;
       if (drag?.added) {
-        project = history.undo(project);
-        selected = null;
+        if (tool === "tracar")
+          draft.pop();
+        else {
+          project = history.undo(project);
+          selected = null;
+        }
         refresh();
       }
       drag = null;
@@ -1170,6 +1354,16 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     drag = { last: s, offset: { x: 0, y: 0 }, saved: false };
     if (e.button === 1 || tool === "mover" || tool === "nenhum")
       return;
+    if (tool === "tracar") {
+      if (!editable("superficie"))
+        return status("Superf\xEDcie travada ou oculta.");
+      const last = draft[draft.length - 1];
+      if (!last || Math.hypot(w.x - last.x, w.y - last.y) * cam.zoom > 8) {
+        draft.push(w);
+        drag.added = true;
+      }
+      return draw();
+    }
     if (tool === "pintar") {
       if (!editable("superficie"))
         return status("Superf\xEDcie travada ou oculta.");
@@ -1197,7 +1391,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
       const c = project.grid.size, token = active === "tokens", at = token ? snap(w) : w;
       const kind = $("especie").value;
       const side = Math.round(c * ({ arbusto: 1, montanha: 9, colina: 6, pinheiro: 2.4 }[kind] ?? 2) * (0.85 + Math.random() * 0.4));
-      const o = planting ? { id: newId(), layer: "superficie", name: $("especie").selectedOptions[0].text, ...w, width: side, height: side, rotation: Math.floor(Math.random() * 360), color: "#4a7d34", tree: kind } : model && !token ? place(model, w) : {
+      const o = planting ? { id: newId(), layer: "superficie", name: $("especie").selectedOptions[0].text, ...w, width: side, height: side, rotation: kind === "montanha" ? 0 : Math.floor(Math.random() * 360), color: "#4a7d34", tree: kind } : model && !token ? place(model, w) : {
         id: newId(),
         layer: active,
         name: token ? "Token" : active === "subsolo" ? "Sala" : "Casa",
@@ -1296,6 +1490,8 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     planting = false;
     selected = null;
     grip = null;
+    draft = [];
+    $("via").hidden = $("concluir").hidden = true;
     $("bioma").hidden = $("pincel").hidden = true;
     $("biblioteca").hidden = true;
     $("especie").hidden = true;
@@ -1311,6 +1507,12 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
       tool = b.dataset.tool;
       planting = !!b.dataset.tree;
       $("especie").hidden = !planting;
+      draft = [];
+      $("via").hidden = $("concluir").hidden = tool !== "tracar";
+      if (tool === "tracar") {
+        active = "superficie";
+        selected = null;
+      }
       $("bioma").hidden = $("pincel").hidden = tool !== "pintar";
       if (tool === "pintar") {
         active = "superficie";
@@ -1330,7 +1532,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
       canvas.style.cursor = tool === "inserir" ? "crosshair" : tool === "mover" ? "grab" : "default";
       refresh();
       const layer = project.layers.find((l) => l.id === active);
-      status(tool === "mover" ? "Arraste o mapa para mover a c\xE2mera." : tool === "selecionar" ? "Clique num objeto e arraste." : tool === "pintar" ? "Arraste no mapa para pintar o terreno." : tool === "mapa" ? "Arraste uma al\xE7a amarela ou digite o novo tamanho." : editable(active) ? `Clique no mapa para adicionar em ${layer.name}.` : `A camada ${layer.name} est\xE1 travada ou oculta. Marque Ver e desmarque Travar.`);
+      status(tool === "mover" ? "Arraste o mapa para mover a c\xE2mera." : tool === "selecionar" ? "Clique num objeto e arraste." : tool === "tracar" ? "Toque para marcar os pontos e depois em Concluir." : tool === "pintar" ? "Arraste no mapa para pintar o terreno." : tool === "mapa" ? "Arraste uma al\xE7a amarela ou digite o novo tamanho." : editable(active) ? `Clique no mapa para adicionar em ${layer.name}.` : `A camada ${layer.name} est\xE1 travada ou oculta. Marque Ver e desmarque Travar.`);
     };
   function edit(fn) {
     const o = current();
@@ -1393,6 +1595,11 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     const dw = +$("rw").value - Math.round(project.width), dh = +$("rh").value - Math.round(project.height);
     const a = +$("ancora").value;
     applySize({ left: dw * a, right: dw * (1 - a), top: dh * a, bottom: dh * (1 - a) });
+  };
+  $("concluir").onclick = finishPath;
+  canvas.ondblclick = () => {
+    if (tool === "tracar")
+      finishPath();
   };
   $("nome").onchange = () => edit((o) => o.name = $("nome").value);
   $("cor").onchange = () => edit((o) => o.color = $("cor").value);

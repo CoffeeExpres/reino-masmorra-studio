@@ -1,5 +1,6 @@
 import type { Camera, MapProject, MapObject } from './types.js';
 import { drawTerrain } from './terrain.js';
+import { drawPath } from './path.js';
 import { reliefSprite } from './relief.js';
 import { treeSprite } from './tree.js';
 import { hull } from './math.js';
@@ -34,7 +35,8 @@ export function render(ctx: CanvasRenderingContext2D, p: MapProject, cam: Camera
       }
     }
     for (const o of list) {
-      if (o.tree) {
+      if (o.path) drawPath(ctx, o, sun);
+      else if (o.tree) {
         ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(o.rotation * Math.PI / 180);
         ctx.drawImage(isRelief(o) ? reliefSprite(o, sun) : treeSprite(o, sun), -o.width / 2, -o.height / 2, o.width, o.height); ctx.restore();
       } else if (house) drawBuilding(ctx, o, sun, o.depth ?? depth);
@@ -60,7 +62,7 @@ export function render(ctx: CanvasRenderingContext2D, p: MapProject, cam: Camera
 }
 function shadowPath(ctx: CanvasRenderingContext2D, o: MapObject, sun: number) {
   const s = sun * Math.PI / 180;
-  if (isRelief(o)) return;
+  if (isRelief(o) || o.path) return;
   if (o.tree) { // sombra arredondada, deslocada do sol
     const off = o.tree === 'pinheiro' ? 0.34 : o.tree === 'arbusto' ? 0.08 : 0.18;
     const x = o.x - Math.cos(s) * o.width * off, y = o.y - Math.sin(s) * o.width * off, k = o.tree === 'seca' ? 0.2 : 0.4;

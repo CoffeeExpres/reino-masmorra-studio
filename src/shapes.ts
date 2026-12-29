@@ -12,6 +12,7 @@ const RECTS: Record<string, number[][]> = {
 export function footprint(o: MapObject): Part[] {
   const a = o.rotation * Math.PI / 180, floors = o.floors ?? 1;
   const world = (x: number, y: number) => ({ x: o.x + x * Math.cos(a) - y * Math.sin(a), y: o.y + x * Math.sin(a) + y * Math.cos(a) });
+  if (o.path) return [{ pts: [world(-o.width / 2, -o.height / 2), world(o.width / 2, -o.height / 2), world(o.width / 2, o.height / 2), world(-o.width / 2, o.height / 2)], cx: o.x, cy: o.y, w: o.width, h: o.height, levels: 0, round: false }];
   if (o.tree || o.shape === 'torre') {
     const pts = Array.from({ length: 16 }, (_, i) => world(Math.cos(i * Math.PI / 8) * o.width / 2, Math.sin(i * Math.PI / 8) * o.height / 2));
     return [{ pts, cx: o.x, cy: o.y, w: o.width, h: o.height, levels: o.tree ? 0 : floors + 1, round: true }];
@@ -27,4 +28,4 @@ export function footprint(o: MapObject): Part[] {
 export const LEVEL_PX = 48;
 export const isRelief = (o: MapObject) => o.tree === 'montanha' || o.tree === 'colina';
 /** Ordem de desenho e de seleção: relevo, construções, arbustos, árvores, pinheiros. */
-export const rank = (o: MapObject) => isRelief(o) ? 0 : !o.tree ? 1 : o.tree === 'arbusto' ? 2 : o.tree === 'pinheiro' ? 4 : 3;
+export const rank = (o: MapObject) => o.path ? { rio: .2, estrada: .4, muralha: 1.5, palicada: 1.5 }[o.path] : isRelief(o) ? 0 : !o.tree ? 1 : o.tree === 'arbusto' ? 2 : o.tree === 'pinheiro' ? 4 : 3;
