@@ -43,4 +43,1429 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
 <button id="novo">Criar mapa</button>
 </aside>
 <dialog id="saves"><h2>Saves neste navegador</h2><p><input id="nomesave" placeholder="Nome do save" maxlength="60"> <button id="novosave">Salvar novo</button></p><div id="lista"></div><button id="fechar">Fechar</button></dialog>
-<script type="module" src="dist/main.js"></script></body></html>
+<script>addEventListener('DOMContentLoaded', () => {
+"use strict";
+(() => {
+  // dist/shapes.js
+  var RECTS = {
+    retangulo: [[0, 0, 1, 1, 1]],
+    l: [[0, 0, 0.45, 1, 1], [0.45, 0.55, 1, 1, 1]],
+    t: [[0, 0, 1, 0.45, 1], [0.3, 0.45, 0.7, 1, 1]],
+    anexo: [[0, 0, 0.7, 1, 1], [0.7, 0.35, 1, 1, 0.6]],
+    patio: [[0, 0, 1, 0.35, 1], [0, 0.35, 0.3, 1, 0.8], [0.7, 0.35, 1, 1, 0.8]]
+  };
+  function footprint(o) {
+    const a = o.rotation * Math.PI / 180, floors = o.floors ?? 1;
+    const world = (x, y) => ({ x: o.x + x * Math.cos(a) - y * Math.sin(a), y: o.y + x * Math.sin(a) + y * Math.cos(a) });
+    if (o.tree || o.shape === "torre") {
+      const pts = Array.from({ length: 16 }, (_, i) => world(Math.cos(i * Math.PI / 8) * o.width / 2, Math.sin(i * Math.PI / 8) * o.height / 2));
+      return [{ pts, cx: o.x, cy: o.y, w: o.width, h: o.height, levels: o.tree ? 0 : floors + 1, round: true }];
+    }
+    return (o.parts ?? RECTS[o.shape ?? "retangulo"]).map(([x0, y0, x1, y1, f, round]) => {
+      const l = (x0 - 0.5) * o.width, r = (x1 - 0.5) * o.width, t2 = (y0 - 0.5) * o.height, b = (y1 - 0.5) * o.height;
+      const c = world((l + r) / 2, (t2 + b) / 2);
+      const pts = round ? Array.from({ length: 16 }, (_, i) => world((l + r) / 2 + Math.cos(i * Math.PI / 8) * (r - l) / 2, (t2 + b) / 2 + Math.sin(i * Math.PI / 8) * (b - t2) / 2)) : [world(l, t2), world(r, t2), world(r, b), world(l, b)];
+      return { pts, cx: c.x, cy: c.y, w: r - l, h: b - t2, levels: floors * f, round: !!round };
+    });
+  }
+  var LEVEL_PX = 48;
+
+  // dist/math.js
+  var clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  var toWorld = (p, c) => ({ x: p.x / c.zoom + c.x, y: p.y / c.zoom + c.y });
+  function zoomAt(c, p, factor) {
+    const zoom = clamp(c.zoom * factor, 0.05, 8), w = toWorld(p, c);
+    return { zoom, x: w.x - p.x / zoom, y: w.y - p.y / zoom };
+  }
+  function inside(pts, p) {
+    let hit = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const a = pts[i], b = pts[j];
+      if (a.y > p.y !== b.y > p.y && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x)
+        hit = !hit;
+    }
+    return hit;
+  }
+  function hitTest(o, p, depth = 0) {
+    return footprint(o).some((part) => {
+      const H = o.layer === "superficie" ? part.levels * LEVEL_PX * depth : 0;
+      return [0, 0.25, 0.5, 0.75, 1].some((f) => inside(part.pts, { x: p.x, y: p.y + H * f }));
+    });
+  }
+  var squareCenter = (p, s) => ({ x: (Math.floor(p.x / s) + 0.5) * s, y: (Math.floor(p.y / s) + 0.5) * s });
+  function hexCenter(p, s) {
+    const R = s / Math.sqrt(3);
+    const q = (Math.sqrt(3) / 3 * p.x - p.y / 3) / R, r = 2 / 3 * p.y / R;
+    let x = Math.round(q), z = Math.round(r);
+    const y = Math.round(-q - r);
+    const dx = Math.abs(x - q), dz = Math.abs(z - r), dy = Math.abs(y + q + r);
+    if (dx > dy && dx > dz)
+      x = -y - z;
+    else if (dz >= dy)
+      z = -x - y;
+    return { x: s * (x + z / 2), y: 1.5 * R * z };
+  }
+  function hull(points) {
+    const p = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+    const half = (list) => {
+      const h = [];
+      for (const c of list) {
+        while (h.length > 1) {
+          const a = h[h.length - 2], b = h[h.length - 1];
+          if ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0)
+            break;
+          h.pop();
+        }
+        h.push(c);
+      }
+      return h.slice(0, -1);
+    };
+    return [...half(p), ...half([...p].reverse())];
+  }
+
+  // dist/project.js
+  function createProject(width = 3200, height = 2200) {
+    const layer = (id, name) => ({ id, name, visible: true, locked: false, opacity: 1 });
+    return {
+      version: 1,
+      name: "Novo mapa",
+      width,
+      height,
+      grid: { type: "square", size: 64, metersPerCell: 1.5 },
+      layers: [layer("subsolo", "Subsolo"), layer("superficie", "Superf\xEDcie"), layer("tokens", "Tokens")],
+      objects: [],
+      depth: 0.5
+    };
+  }
+  function parseProject(json) {
+    const fail = (m) => {
+      throw new Error("Arquivo inv\xE1lido: " + m);
+    };
+    let d;
+    try {
+      d = JSON.parse(json);
+    } catch {
+      fail("n\xE3o \xE9 um JSON");
+    }
+    const num = (v, min = -1e6, max = 1e6) => typeof v === "number" && v >= min && v <= max;
+    const str = (v) => typeof v === "string";
+    if (d?.version !== 1)
+      fail("vers\xE3o n\xE3o suportada");
+    if (!str(d.name) || !num(d.width, 256, 16e3) || !num(d.height, 256, 16e3))
+      fail("nome ou dimens\xF5es");
+    const g = d.grid;
+    if (!g || !["none", "square", "hex"].includes(g.type) || !num(g.size, 16, 512) || !num(g.metersPerCell, 0.1, 1e5))
+      fail("grid");
+    const ids = ["subsolo", "superficie", "tokens"];
+    if (!Array.isArray(d.layers) || d.layers.length !== 3 || !ids.every((id) => d.layers.some((l) => l?.id === id && str(l.name) && typeof l.visible === "boolean" && typeof l.locked === "boolean" && num(l.opacity, 0, 1))))
+      fail("camadas");
+    if (!Array.isArray(d.objects) || !d.objects.every((o) => o && str(o.id) && str(o.name) && str(o.color) && ids.includes(o.layer) && num(o.x) && num(o.y) && num(o.width, 1) && num(o.height, 1) && num(o.rotation)))
+      fail("objetos");
+    if (d.sun !== void 0 && !num(d.sun, 0, 360) || d.shadow !== void 0 && !num(d.shadow, 0, 1))
+      fail("ilumina\xE7\xE3o");
+    if (d.depth !== void 0 && !num(d.depth, 0, 0.75))
+      fail("profundidade");
+    if (!d.objects.every((o) => (o.shape === void 0 || ["retangulo", "l", "t", "anexo", "patio", "torre"].includes(o.shape)) && (o.floors === void 0 || num(o.floors, 1, 3))))
+      fail("formato das constru\xE7\xF5es");
+    if (!d.objects.every((o) => (o.depth === void 0 || num(o.depth, 0, 0.75)) && (o.wall === void 0 || ["reboco", "pedra", "madeira"].includes(o.wall)) && (o.detail === void 0 || ["chamine", "placa", "forja", "sol", "bandeira", "relogio", "feno", "pas", "ameias"].includes(o.detail)) && (o.parts === void 0 || Array.isArray(o.parts) && o.parts.length > 0 && o.parts.length <= 40 && o.parts.every((r) => Array.isArray(r) && (r.length === 5 || r.length === 6) && r.every((v) => num(v, 0, 4))))))
+      fail("modelo de constru\xE7\xE3o");
+    if (!d.objects.every((o) => o.tree === void 0 || ["comum", "pinheiro", "cerejeira", "seca", "arbusto"].includes(o.tree)))
+      fail("\xE1rvores");
+    if (d.terrain !== void 0 && !(Array.isArray(d.terrain) && d.terrain.every((s) => s && ["grama", "terra", "pedra", "areia", "neve", "agua", "apagar"].includes(s.t) && num(s.r, 4, 1e3) && Array.isArray(s.pts) && s.pts.length >= 2 && s.pts.length % 2 === 0 && s.pts.every((v) => num(v)))))
+      fail("terreno");
+    return d;
+  }
+  var History = class {
+    past = [];
+    future = [];
+    /** Chamar ANTES de alterar o projeto. */
+    push(p) {
+      this.past.push(JSON.stringify(p));
+      if (this.past.length > 100)
+        this.past.shift();
+      this.future = [];
+    }
+    undo(p) {
+      return this.move(this.past, this.future, p);
+    }
+    redo(p) {
+      return this.move(this.future, this.past, p);
+    }
+    move(from, to, p) {
+      const s = from.pop();
+      if (s === void 0)
+        return p;
+      to.push(JSON.stringify(p));
+      return JSON.parse(s);
+    }
+  };
+
+  // dist/resize.js
+  function resizeMap(p, e) {
+    const s = p.grid.size, hex = p.grid.type === "hex", free = p.grid.type === "none";
+    const step = (v, k) => free ? v : Math.round(v / k) * k;
+    const left = step(e.left, s), top = step(e.top, hex ? s * Math.sqrt(3) : s);
+    const width = p.width + left + e.right, height = p.height + top + e.bottom;
+    if (![width, height].every((v) => v >= 256 && v <= 16e3))
+      throw new Error("O mapa deve ter entre 256 e 16000 px.");
+    const objects = p.objects.map((o) => {
+      const x = o.x + left, y = o.y + top;
+      const was = o.x >= 0 && o.y >= 0 && o.x <= p.width && o.y <= p.height;
+      if (was && (x < 0 || y < 0 || x > width || y > height))
+        throw new Error(`Redimensionar deixaria "${o.name}" fora do mapa.`);
+      return { ...o, x, y };
+    });
+    const terrain = p.terrain?.map((k) => ({ ...k, pts: k.pts.map((v, i) => v + (i % 2 ? top : left)) }));
+    return { project: { ...p, width, height, objects, ...terrain && { terrain } }, left, top };
+  }
+
+  // dist/library.js
+  var t = (category, name, w, h, floors, color, wall, parts, detail, roof = "duas") => ({ category, name, width: w * 64, height: h * 64, floors, color, wall, parts, roof, ...detail && { detail } });
+  var RED = "#b4532f";
+  var DARK = "#5b5560";
+  var WOOD = "#8a5a36";
+  var BLUE = "#46627e";
+  var STONE = "#8f8b83";
+  var TEMPLATES = [
+    t("Resid\xEAncias", "Casa simples", 3, 2, 1, WOOD, "reboco", [[0, 0, 1, 1, 1]], "chamine"),
+    t("Resid\xEAncias", "Casa nobre", 5, 4, 2, BLUE, "pedra", [[0.2, 0, 0.8, 0.8, 1], [0, 0.1, 0.2, 1, 0.8], [0.8, 0.1, 1, 1, 0.8]], "chamine", "quatro"),
+    t("Resid\xEAncias", "Casa com p\xE1tio", 5, 5, 1, RED, "reboco", [[0, 0, 1, 0.3, 1], [0, 0.3, 0.25, 1, 1], [0.75, 0.3, 1, 1, 1], [0.25, 0.85, 0.4, 1, 0.6], [0.6, 0.85, 0.75, 1, 0.6]]),
+    t("Com\xE9rcio", "Taverna", 5, 4, 2, RED, "madeira", [[0, 0, 1, 0.6, 1], [0, 0.6, 0.4, 1, 0.6]], "placa"),
+    t("Com\xE9rcio", "Estalagem", 7, 5, 3, WOOD, "madeira", [[0, 0, 1, 0.4, 1], [0, 0.4, 0.25, 1, 0.7], [0.75, 0.4, 1, 1, 0.7]], "placa", "quatro"),
+    t("Com\xE9rcio", "Ferraria", 4, 3, 1, DARK, "pedra", [[0, 0, 0.65, 1, 1], [0.65, 0.4, 1, 1, 0.6]], "forja"),
+    t("Templos", "Templo", 5, 7, 2, "#c8b070", "pedra", [[0.25, 0, 0.75, 1, 1], [0, 0.25, 0.25, 0.55, 0.8], [0.75, 0.25, 1, 0.55, 0.8], [0.33, 0.82, 0.67, 1, 2, 1]], "sol", "quatro"),
+    t("Edif\xEDcios oficiais", "Embaixada", 6, 4, 2, "#3f6b58", "reboco", [[0, 0, 0.3, 1, 0.9], [0.3, 0.15, 0.7, 0.8, 1.2], [0.7, 0, 1, 1, 0.9]], "bandeira", "quatro"),
+    t("Edif\xEDcios oficiais", "Prefeitura", 6, 5, 2, BLUE, "pedra", [[0, 0, 1, 0.7, 1], [0.38, 0.55, 0.62, 1, 1.5]], "relogio", "quatro"),
+    t("Militares", "Quartel", 7, 3, 1, STONE, "pedra", [[0, 0, 0.82, 1, 1], [0.82, 0, 1, 1, 1.8]], "ameias"),
+    t("Militares", "Torre", 2, 2, 3, STONE, "pedra", [[0, 0, 1, 1, 1.3, 1]], "ameias"),
+    t("Militares", "Castelo", 9, 8, 2, STONE, "pedra", [
+      [0.12, 0, 0.88, 0.14, 1],
+      [0, 0.12, 0.14, 0.88, 1],
+      [0.86, 0.12, 1, 0.88, 1],
+      [0.12, 0.86, 0.38, 1, 1],
+      [0.62, 0.86, 0.88, 1, 1],
+      [0.32, 0.25, 0.68, 0.65, 1.6],
+      [0, 0, 0.18, 0.2, 1.8, 1],
+      [0.82, 0, 1, 0.2, 1.8, 1],
+      [0, 0.8, 0.18, 1, 1.8, 1],
+      [0.82, 0.8, 1, 1, 1.8, 1]
+    ], "ameias"),
+    t("Rurais", "Celeiro", 5, 4, 1, "#8d3b2b", "madeira", [[0, 0, 0.7, 1, 1.3], [0.7, 0.2, 1, 0.8, 0.7]], "feno"),
+    t("Rurais", "Moinho", 3, 3, 2, WOOD, "reboco", [[0.1, 0.1, 0.9, 0.9, 1, 1]], "pas")
+  ];
+  var DEPTH = { "Casa simples": 0.25, "Casa nobre": 0.25, "Casa com p\xE1tio": 0.25, Taverna: 0.35, "Estalagem": 0.35, Templo: 0.5, Torre: 0.75, Castelo: 0.75 };
+  for (const m of TEMPLATES) {
+    const d = DEPTH[m.name];
+    if (d !== void 0)
+      m.depth = d;
+  }
+
+  // dist/detail.js
+  function drawDetail(g, o, main, H) {
+    g.save();
+    g.translate(o.x, o.y - H);
+    g.rotate(o.rotation * Math.PI / 180);
+    const w = o.width, h = o.height, s = Math.min(w, h) / 8;
+    const box = (color, x, y, a, b) => {
+      g.fillStyle = color;
+      g.fillRect(x - a / 2, y - b / 2, a, b);
+    };
+    const disc = (color, x, y, r) => {
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(x, y, r, 0, 7);
+      g.fill();
+    };
+    switch (o.detail) {
+      case "chamine":
+        box("#8d857a", w * 0.2, -h * 0.2, s, s);
+        box("#222", w * 0.2, -h * 0.2, s / 2, s / 2);
+        break;
+      case "placa":
+        box("#3a2616", -w * 0.3, h / 2, s * 3, s * 1.6);
+        disc("#e3b23c", -w * 0.3, h / 2, s * 0.6);
+        break;
+      case "forja":
+        box("#555", w * 0.32, -h * 0.3, s * 2.2, s * 2.2);
+        disc("#ff8a2a", w * 0.32, -h * 0.3, s * 0.8);
+        box("#222", w * 0.32, h * 0.42, s * 2, s * 0.8);
+        break;
+      case "sol":
+        disc("#f4d35e", 0, -h * 0.15, s * 1.2);
+        disc("#8a6a20", 0, -h * 0.15, s * 0.5);
+        break;
+      case "bandeira":
+        for (const x of [-s * 2, s * 2]) {
+          box("#222", x, h * 0.2, 3, s * 3);
+          box("#c33", x + s * 0.7, h * 0.2 - s, s * 1.4, s);
+        }
+        break;
+      case "relogio":
+        disc("#f1e6c8", 0, h * 0.3, s);
+        g.strokeStyle = "#222";
+        g.lineWidth = 3;
+        g.beginPath();
+        g.moveTo(0, h * 0.3 - s * 0.7);
+        g.lineTo(0, h * 0.3);
+        g.lineTo(s * 0.5, h * 0.3);
+        g.stroke();
+        break;
+      case "feno":
+        for (const [x, y] of [[0.38, 0.42], [0.46, 0.3], [0.34, -0.4]])
+          disc("#d9b54a", w * x, h * y, s * 0.7);
+        break;
+      case "pas":
+        g.rotate(0.5);
+        for (let i = 0; i < 2; i++) {
+          box("#4a3020", 0, 0, w * 1.25, 6);
+          box("#e8ddc4", w * 0.4, 9, w * 0.4, 14);
+          box("#e8ddc4", -w * 0.4, -9, w * 0.4, 14);
+          g.rotate(Math.PI / 2);
+        }
+        break;
+      case "ameias":
+        break;
+    }
+    g.restore();
+  }
+
+  // dist/house.js
+  var cache = /* @__PURE__ */ new Map();
+  function random(seed) {
+    let h = 2166136261;
+    for (const ch of seed)
+      h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+    return () => ((h = Math.imul(h ^ h >>> 15, 2246822507) + 1831565813 | 0) >>> 0) / 4294967296;
+  }
+  function shade(hex, f) {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgb(${[16, 8, 0].map((s) => Math.min(255, Math.round((n >> s & 255) * f))).join(",")})`;
+  }
+  function houseSprite(o, sun) {
+    const tall = o.height > o.width, W = tall ? o.height : o.width, H = tall ? o.width : o.height;
+    const local = (sun - o.rotation - (tall ? 90 : 0)) * Math.PI / 180;
+    const key = [o.id, o.width, o.height, o.color, o.roof, Math.round(local * 20)].join();
+    const hit = cache.get(key);
+    if (hit)
+      return hit;
+    const k = Math.min(2, 1024 / W), c = document.createElement("canvas"), g = c.getContext("2d"), rnd = random(o.id);
+    c.width = Math.ceil((tall ? H : W) * k);
+    c.height = Math.ceil((tall ? W : H) * k);
+    g.translate(c.width / 2, c.height / 2);
+    g.scale(k, k);
+    if (tall)
+      g.rotate(Math.PI / 2);
+    const tone = 0.9 + rnd() * 0.2, x = W / 2, y = H / 2, hip = o.roof === "quatro", i = hip ? Math.min(y, x) : 0;
+    const L = [-x + i, 0], R = [x - i, 0];
+    const faces = [
+      { pts: [[-x, -y], [x, -y], R, L], n: [0, -1] },
+      { pts: [[x, y], [-x, y], L, R], n: [0, 1] }
+    ];
+    if (hip)
+      faces.push({ pts: [[x, -y], [x, y], R], n: [1, 0] }, { pts: [[-x, y], [-x, -y], L], n: [-1, 0] });
+    for (const { pts, n } of faces) {
+      g.save();
+      g.beginPath();
+      pts.forEach(([px, py], j) => j ? g.lineTo(px, py) : g.moveTo(px, py));
+      g.closePath();
+      g.clip();
+      const light = tone * (1 + 0.28 * (n[0] * Math.cos(local) + n[1] * Math.sin(local)));
+      g.fillStyle = shade(o.color, light);
+      g.fillRect(-x, -y, W, H);
+      const [a, b] = pts, len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      g.translate(a[0], a[1]);
+      g.rotate(Math.atan2(b[1] - a[1], b[0] - a[0]));
+      for (let row = 0; row * 8 < Math.max(y, i); row++)
+        for (let tx = -(row % 2) * 5; tx < len; tx += 10) {
+          g.fillStyle = shade(o.color, light * (0.82 + rnd() * 0.38));
+          g.fillRect(tx + 0.5, row * 8 + 1, 9, 7);
+          g.fillStyle = "rgba(30,10,0,.35)";
+          g.fillRect(tx + 1, row * 8 + 6.5, 8, 1.5);
+        }
+      g.fillStyle = "rgba(20,8,0,.45)";
+      g.fillRect(0, 0, len, 3);
+      g.restore();
+    }
+    g.lineCap = "round";
+    const line = (w, color) => {
+      g.lineWidth = w;
+      g.strokeStyle = color;
+      g.beginPath();
+      g.moveTo(...L);
+      g.lineTo(...R);
+      if (hip)
+        for (const [end, sx] of [[L, -x], [R, x]])
+          for (const sy of [-y, y]) {
+            g.moveTo(...end);
+            g.lineTo(sx, sy);
+          }
+      g.stroke();
+    };
+    line(7, "rgba(30,12,0,.55)");
+    line(4, shade(o.color, tone * 1.25));
+    const cx = (rnd() - 0.5) * W * 0.5, cy = -H * 0.2, s = Math.min(18, H * 0.18);
+    g.fillStyle = "rgba(0,0,0,.35)";
+    g.fillRect(cx - Math.cos(local) * 6, cy - Math.sin(local) * 6, s, s);
+    g.fillStyle = "#8d857a";
+    g.fillRect(cx, cy, s, s);
+    g.fillStyle = "#2b2522";
+    g.fillRect(cx + s * 0.25, cy + s * 0.25, s * 0.5, s * 0.5);
+    if (rnd() > 0.5) {
+      g.fillStyle = "#4a3020";
+      g.fillRect(-cx - 9, H * 0.16, 18, 14);
+      g.fillStyle = "#9fc0c4";
+      g.fillRect(-cx - 6, H * 0.16 + 3, 12, 8);
+    }
+    if (cache.size > 300)
+      cache.delete(cache.keys().next().value);
+    cache.set(key, c);
+    return c;
+  }
+
+  // dist/building.js
+  function path(ctx2, pts, lift = 0) {
+    pts.forEach((p, i) => i ? ctx2.lineTo(p.x, p.y - lift) : ctx2.moveTo(p.x, p.y - lift));
+    ctx2.closePath();
+  }
+  function walls(ctx2, part, H, sun, door, o_wall) {
+    const s = sun * Math.PI / 180;
+    part.pts.forEach((a, i) => {
+      const b = part.pts[(i + 1) % part.pts.length], len = Math.hypot(b.x - a.x, b.y - a.y);
+      const nx = (b.y - a.y) / len, ny = (a.x - b.x) / len;
+      if (ny <= 0.05)
+        return;
+      ctx2.fillStyle = shade({ reboco: "#d3c29c", pedra: "#99948a", madeira: "#96683c" }[o_wall], 0.75 + 0.3 * (nx * Math.cos(s) + ny * Math.sin(s)));
+      ctx2.beginPath();
+      path(ctx2, [a, b, { x: b.x, y: b.y - H }, { x: a.x, y: a.y - H }]);
+      ctx2.fill();
+      if (o_wall !== "reboco") {
+        ctx2.save();
+        ctx2.clip();
+        ctx2.strokeStyle = "rgba(25,15,5,.45)";
+        ctx2.lineWidth = 1;
+        ctx2.beginPath();
+        const line = (t2, y0, u, y1) => {
+          ctx2.moveTo(a.x + (b.x - a.x) * t2, a.y + (b.y - a.y) * t2 - y0);
+          ctx2.lineTo(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u - y1);
+        };
+        if (o_wall === "madeira")
+          for (let d = 0; d < len; d += 7)
+            line(d / len, 0, d / len, H);
+        else
+          for (let y = 0, row = 0; y < H; y += 8, row++) {
+            line(0, y, 1, y);
+            for (let d = row % 2 * 9; d < len; d += 18)
+              line(d / len, y, d / len, y + 8);
+          }
+        ctx2.stroke();
+        ctx2.restore();
+      }
+      const floors = Math.max(1, Math.round(part.levels)), fh = H / floors, n = Math.floor(len / 40);
+      if (fh < 8 || part.round && i % 3)
+        return;
+      for (let k = 0; k < Math.max(part.round ? 1 : 0, n); k++) {
+        const t2 = (k + 0.5) / Math.max(1, n), x = a.x + (b.x - a.x) * t2, y = a.y + (b.y - a.y) * t2;
+        for (let f = 0; f < floors; f++) {
+          const isDoor = door && f === 0 && k === n >> 1 && ny > 0.7, base = y - fh * f;
+          opening(ctx2, x, base, fh, isDoor, o_wall === "pedra");
+        }
+      }
+    });
+  }
+  function opening(g, x, base, fh, door, arch) {
+    const w = door ? 14 : 11, h = fh * (door ? 0.82 : 0.52), y = base - (door ? 0 : fh * 0.24) - h;
+    const shape = (pad, color) => {
+      g.fillStyle = color;
+      g.beginPath();
+      if (arch) {
+        g.moveTo(x - w / 2 - pad, y + h + pad);
+        g.arc(x, y + w / 2, w / 2 + pad, Math.PI, 0);
+        g.lineTo(x + w / 2 + pad, y + h + pad);
+      } else
+        g.rect(x - w / 2 - pad, y - pad, w + pad * 2, h + pad * 2);
+      g.fill();
+    };
+    const box = (color, bx, by, bw, bh) => {
+      g.fillStyle = color;
+      g.fillRect(bx, by, bw, bh);
+    };
+    shape(1.6, arch ? "#c9c2b2" : "#3b2414");
+    shape(0, door ? "#6b3f1f" : "#33506a");
+    if (door) {
+      for (let i = 1; i < 4; i++)
+        box("#3b2414", x - w / 2 + i * w / 4, y + (arch ? 3 : 0), 0.8, h - (arch ? 3 : 0));
+      box("#2a2a2a", x - w / 2, y + h * 0.35, w * 0.6, 1.2);
+      box("#2a2a2a", x - w / 2, y + h * 0.75, w * 0.6, 1.2);
+      box("#e3b23c", x + w * 0.2, y + h * 0.55, 2, 2);
+      box("#b8b0a0", x - w / 2 - 2, base - 1.5, w + 4, 2.5);
+    } else {
+      box("rgba(255,220,140,.55)", x - w / 2 + 1, y + h * 0.5, w - 2, h * 0.45);
+      box("#e8ddc4", x - 0.5, y, 1, h);
+      box("#e8ddc4", x - w / 2, y + h * 0.48, w, 1);
+      box("#d8ccb0", x - w / 2 - 2, y + h + 1, w + 4, 2);
+      if (!arch)
+        for (const sx of [x - w / 2 - 6, x + w / 2 + 2]) {
+          box("#5d7a4a", sx, y, 4, h);
+          box("#38492c", sx, y + h * 0.3, 4, 1);
+          box("#38492c", sx, y + h * 0.68, 4, 1);
+        }
+    }
+  }
+  function drawBuilding(ctx2, o, sun, depth) {
+    const parts = footprint(o).sort((a, b) => Math.max(...a.pts.map((p) => p.y)) - Math.max(...b.pts.map((p) => p.y)));
+    parts.forEach((part, index) => {
+      const H = part.levels * LEVEL_PX * depth;
+      if (H > 0)
+        walls(ctx2, part, H, sun, index === parts.length - 1, o.wall ?? "reboco");
+      if (o.detail === "ameias") {
+        ctx2.fillStyle = o.color;
+        ctx2.strokeStyle = shade("#8f8b83", 0.5);
+        ctx2.lineWidth = 2;
+        ctx2.beginPath();
+        path(ctx2, part.pts, H);
+        ctx2.fill();
+        ctx2.stroke();
+        ctx2.fillStyle = shade("#8f8b83", 1.25);
+        part.pts.forEach((a, i) => {
+          const b = part.pts[(i + 1) % part.pts.length], n = Math.max(1, Math.floor(Math.hypot(b.x - a.x, b.y - a.y) / 28));
+          for (let k = 0; k < n; k++) {
+            const x = a.x + (b.x - a.x) * k / n, y = a.y + (b.y - a.y) * k / n - H;
+            ctx2.fillRect(x - 6, y - 6, 12, 12);
+            ctx2.strokeRect(x - 6, y - 6, 12, 12);
+          }
+        });
+      } else if (part.round) {
+        const s = sun * Math.PI / 180, top = { x: part.cx, y: part.cy - H - part.levels * 6 * depth };
+        part.pts.forEach((a, i) => {
+          const b = part.pts[(i + 1) % part.pts.length], m = Math.atan2((a.y + b.y) / 2 - part.cy, (a.x + b.x) / 2 - part.cx);
+          ctx2.fillStyle = ctx2.strokeStyle = shade(o.color, 1 + 0.35 * Math.cos(m - s));
+          ctx2.beginPath();
+          path(ctx2, [{ x: a.x, y: a.y - H }, { x: b.x, y: b.y - H }, top]);
+          ctx2.fill();
+          ctx2.stroke();
+        });
+      } else {
+        ctx2.save();
+        ctx2.translate(part.cx, part.cy - H);
+        ctx2.rotate(o.rotation * Math.PI / 180);
+        const roof = { ...o, id: o.id + index, width: part.w, height: part.h };
+        ctx2.drawImage(houseSprite(roof, sun), -part.w / 2, -part.h / 2, part.w, part.h);
+        ctx2.restore();
+      }
+    });
+    if (o.detail) {
+      const main = footprint(o)[0];
+      drawDetail(ctx2, o, main, main.levels * LEVEL_PX * depth);
+    }
+  }
+
+  // dist/saves.js
+  var KEY = "reino-masmorra-saves";
+  function listSaves(s) {
+    try {
+      const raw = s.getItem(KEY);
+      if (raw)
+        return JSON.parse(raw);
+      const old = s.getItem("reino-masmorra");
+      return old ? [{ name: "Save anterior", date: 0, data: old }] : [];
+    } catch {
+      return [];
+    }
+  }
+  function writeSave(s, name, p) {
+    s.setItem(KEY, JSON.stringify([{ name, date: Date.now(), data: JSON.stringify(p) }, ...listSaves(s).filter((x) => x.name !== name)]));
+  }
+  var deleteSave = (s, name) => s.setItem(KEY, JSON.stringify(listSaves(s).filter((x) => x.name !== name)));
+  function readSave(s, name) {
+    const found = listSaves(s).find((x) => x.name === name);
+    if (!found)
+      throw new Error("Save n\xE3o encontrado.");
+    return parseProject(found.data);
+  }
+
+  // dist/terrain.js
+  var STYLE = {
+    grama: ["#7f9a4a", "#647f37", "#9db562"],
+    terra: ["#9b7449", "#7d5a37", "#b58d60"],
+    pedra: ["#a5a095", "#86817a", "#bfbbb0"],
+    areia: ["#d9bd7c", "#c4a564", "#ead39b"],
+    neve: ["#e9eef0", "#d3dde2", "#ffffff"],
+    agua: ["#4f9bac", "#3f8799", "#86c3cc"],
+    apagar: ["#e6d6b0", "#e6d6b0", "#e6d6b0"]
+  };
+  var patterns = /* @__PURE__ */ new Map();
+  function pattern(ctx2, kind) {
+    let p = patterns.get(kind);
+    if (p)
+      return p;
+    const c = document.createElement("canvas"), g = c.getContext("2d"), [base, dark, light] = STYLE[kind];
+    c.width = c.height = 128;
+    g.fillStyle = base;
+    g.fillRect(0, 0, 128, 128);
+    let seed = kind.length * 977 + kind.charCodeAt(0);
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (let i = 0; i < 260; i++) {
+      const x = 4 + rnd() * 120, y = 4 + rnd() * 120;
+      g.fillStyle = g.strokeStyle = rnd() > 0.5 ? dark : light;
+      if (kind === "grama")
+        g.fillRect(x, y, 1.5, 3 + rnd() * 3);
+      else if (kind === "agua") {
+        if (i < 26) {
+          g.beginPath();
+          g.arc(x, y, 3 + rnd() * 3, 0.5, 2.6);
+          g.stroke();
+        }
+      } else if (kind === "pedra") {
+        if (i < 70) {
+          g.beginPath();
+          g.ellipse(x, y, 2 + rnd() * 2, 1.5 + rnd() * 2, rnd() * 3, 0, 7);
+          g.fill();
+        }
+      } else
+        g.fillRect(x, y, 1 + rnd() * 2, 1 + rnd() * 2);
+    }
+    p = ctx2.createPattern(c, "repeat");
+    patterns.set(kind, p);
+    return p;
+  }
+  function drawTerrain(ctx2, strokes, view) {
+    const line = (s, width, style) => {
+      ctx2.strokeStyle = style;
+      ctx2.lineWidth = width;
+      ctx2.beginPath();
+      ctx2.moveTo(s.pts[0], s.pts[1]);
+      for (let i = 0; i < s.pts.length; i += 2)
+        ctx2.lineTo(s.pts[i] + 0.01, s.pts[i + 1]);
+      ctx2.stroke();
+    };
+    const seen2 = strokes.filter((s) => {
+      const xs = s.pts.filter((_, i) => !(i % 2)), ys = s.pts.filter((_, i) => i % 2);
+      return Math.max(...xs) + s.r >= view.l && Math.min(...xs) - s.r <= view.r && Math.max(...ys) + s.r >= view.t && Math.min(...ys) - s.r <= view.b;
+    });
+    ctx2.save();
+    ctx2.lineCap = ctx2.lineJoin = "round";
+    for (let i = 0, j = 0; i < seen2.length; i = j) {
+      while (j < seen2.length && seen2[j].t === seen2[i].t)
+        j++;
+      const group = seen2.slice(i, j), kind = seen2[i].t;
+      for (const s of group)
+        if (kind !== "apagar")
+          line(s, s.r * 2 + 10, kind === "agua" ? "#6b5a3c" : STYLE[kind][0] + "70");
+      for (const s of group)
+        line(s, s.r * 2, pattern(ctx2, kind));
+    }
+    ctx2.restore();
+  }
+
+  // dist/tree.js
+  var cache2 = /* @__PURE__ */ new Map();
+  var COLORS = {
+    comum: ["#2f5a2a", "#4a7d34", "#7aa847"],
+    cerejeira: ["#b9557f", "#e58fb4", "#fbd0e2"],
+    pinheiro: ["#1d3f2c", "#2d5c3b", "#4d8052"],
+    arbusto: ["#35602c", "#55873a", "#8fb553"],
+    seca: ["#4a3526", "#6e5138", "#957254"]
+  };
+  function treeSprite(o, sun) {
+    const kind = o.tree, key = [o.id, o.width, o.height, kind, Math.round(sun / 15), o.rotation].join();
+    const hit = cache2.get(key);
+    if (hit)
+      return hit;
+    let seed = [...o.id].reduce((h, c2) => Math.imul(h ^ c2.charCodeAt(0), 16777619), 2166136261);
+    const rnd = () => ((seed = Math.imul(seed, 1664525) + 1013904223 | 0) >>> 0) / 4294967296;
+    const c = document.createElement("canvas"), g = c.getContext("2d"), size = Math.min(512, Math.max(o.width, o.height) * 2);
+    c.width = c.height = size;
+    g.translate(size / 2, size / 2);
+    const R = size * 0.44, s = (sun - o.rotation) * Math.PI / 180, lx = Math.cos(s), ly = Math.sin(s), col = COLORS[kind];
+    const disc = (x, y, r) => {
+      g.beginPath();
+      g.arc(x, y, r, 0, 7);
+      g.fill();
+    };
+    if (kind === "seca") {
+      g.lineCap = "round";
+      const branch = (x, y, a, len, depth) => {
+        const x2 = x + Math.cos(a) * len, y2 = y + Math.sin(a) * len;
+        g.strokeStyle = col[3 - depth];
+        g.lineWidth = depth * R * 0.04;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x2, y2);
+        g.stroke();
+        if (depth > 1)
+          for (const d of [-0.6, 0.55])
+            branch(x2, y2, a + d + rnd() * 0.4 - 0.2, len * 0.7, depth - 1);
+      };
+      for (let i = 0; i < 6; i++)
+        branch(0, 0, i * 1.05 + rnd() * 0.5, R * 0.45, 3);
+    } else if (kind === "arbusto") {
+      for (const [x, y, k] of [[-0.55, 0.15, 0.42], [0.5, 0.2, 0.46], [0, -0.45, 0.4], [0.05, 0.3, 0.38], [0, 0, 0.5]]) {
+        for (let layer = 0; layer < 2; layer++) {
+          g.fillStyle = col[layer];
+          for (let i = 0; i < 7; i++)
+            disc(x * R + Math.cos(i) * R * k * 0.5 + lx * layer * R * 0.08, y * R + Math.sin(i) * R * k * 0.5 + ly * layer * R * 0.08, R * k * (0.55 - layer * 0.2));
+        }
+        for (let i = 0; i < 4; i++) {
+          g.fillStyle = rnd() > 0.5 ? "#d9534f" : "#f4d35e";
+          disc(x * R + (rnd() - 0.5) * R * k, y * R + (rnd() - 0.5) * R * k, R * 0.06);
+        }
+      }
+    } else if (kind === "pinheiro") {
+      for (let layer = 0; layer < 3; layer++) {
+        const r = R * (1 - layer * 0.28), shift = layer * R * 0.07, turn = rnd();
+        g.fillStyle = col[layer];
+        g.beginPath();
+        for (let i = 0; i < 24; i++) {
+          const a = i / 24 * Math.PI * 2 + turn, k = r * (i % 2 ? 0.66 : 0.9 + rnd() * 0.1);
+          g.lineTo(Math.cos(a) * k + lx * shift, Math.sin(a) * k + ly * shift);
+        }
+        g.fill();
+      }
+    } else {
+      for (let layer = 0; layer < 3; layer++) {
+        const spread = R * [0.68, 0.52, 0.34][layer], r = R * [0.32, 0.27, 0.2][layer], shift = layer * R * 0.12;
+        g.fillStyle = col[layer];
+        disc(lx * shift, ly * shift, spread * 0.85);
+        for (let i = 0; i < 11; i++) {
+          const a = i / 11 * Math.PI * 2 + rnd() * 0.5, d = spread * (0.75 + rnd() * 0.25);
+          disc(Math.cos(a) * d + lx * shift, Math.sin(a) * d + ly * shift, r * (0.7 + rnd() * 0.4));
+        }
+      }
+      for (let i = 0; i < 90; i++) {
+        const a = rnd() * 7, d = Math.sqrt(rnd()) * R * 0.85;
+        g.fillStyle = col[rnd() > 0.5 ? 2 : 0];
+        disc(Math.cos(a) * d, Math.sin(a) * d, R * 0.025 * (1 + rnd()));
+      }
+    }
+    if (cache2.size > 400)
+      cache2.delete(cache2.keys().next().value);
+    cache2.set(key, c);
+    return c;
+  }
+
+  // dist/render.js
+  function render(ctx2, p, cam2, selected2, w, h, dpr) {
+    ctx2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx2.clearRect(0, 0, w, h);
+    ctx2.scale(cam2.zoom, cam2.zoom);
+    ctx2.translate(-cam2.x, -cam2.y);
+    ctx2.fillStyle = "#e6d6b0";
+    ctx2.fillRect(0, 0, p.width, p.height);
+    const view = { l: Math.max(0, cam2.x), t: Math.max(0, cam2.y), r: Math.min(p.width, cam2.x + w / cam2.zoom), b: Math.min(p.height, cam2.y + h / cam2.zoom) };
+    for (const layer of p.layers) {
+      if (!layer.visible)
+        continue;
+      ctx2.globalAlpha = layer.opacity;
+      const sun = p.sun ?? 225, depth = p.depth ?? 0.25, house = layer.id === "superficie";
+      const list = p.objects.filter((o) => {
+        const rad = Math.hypot(o.width, o.height) / 2 + 150;
+        return o.layer === layer.id && o.x + rad >= view.l && o.x - rad <= view.r && o.y + rad >= view.t && o.y - rad <= view.b;
+      });
+      if (house) {
+        ctx2.save();
+        ctx2.beginPath();
+        ctx2.rect(0, 0, p.width, p.height);
+        ctx2.clip();
+        drawTerrain(ctx2, p.terrain ?? [], view);
+        ctx2.restore();
+        list.sort((a, b) => Number(!!a.tree) - Number(!!b.tree) || a.y - b.y);
+        ctx2.fillStyle = `rgba(30,18,8,${p.shadow ?? 0.4})`;
+        ctx2.beginPath();
+        for (const o of list)
+          shadowPath(ctx2, o, sun);
+        ctx2.fill();
+        ctx2.fillStyle = "#7d9348";
+        for (const o of list)
+          if (o.shape === "patio") {
+            const [, l, r] = footprint(o);
+            ctx2.beginPath();
+            path(ctx2, [l.pts[1], r.pts[0], r.pts[3], l.pts[2]]);
+            ctx2.fill();
+          }
+      }
+      for (const o of list) {
+        if (o.tree) {
+          ctx2.save();
+          ctx2.translate(o.x, o.y);
+          ctx2.rotate(o.rotation * Math.PI / 180);
+          ctx2.drawImage(treeSprite(o, sun), -o.width / 2, -o.height / 2, o.width, o.height);
+          ctx2.restore();
+        } else if (house)
+          drawBuilding(ctx2, o, sun, o.depth ?? depth);
+        else {
+          ctx2.fillStyle = o.color;
+          ctx2.beginPath();
+          if (o.layer === "tokens")
+            ctx2.ellipse(o.x, o.y, o.width / 2, o.height / 2, 0, 0, 7);
+          else
+            path(ctx2, footprint(o)[0].pts);
+          if (o.layer !== "tokens") {
+            ctx2.beginPath();
+            for (const part of footprint(o))
+              path(ctx2, part.pts);
+          }
+          ctx2.fill();
+        }
+        if (o.id === selected2) {
+          ctx2.strokeStyle = "#146c5a";
+          ctx2.lineWidth = 4 / cam2.zoom;
+          ctx2.beginPath();
+          for (const part of footprint(o)) {
+            const lift = house ? part.levels * LEVEL_PX * (o.depth ?? depth) : 0;
+            path(ctx2, hull([...part.pts, ...part.pts.map((q) => ({ x: q.x, y: q.y - lift }))]));
+          }
+          ctx2.stroke();
+        }
+      }
+    }
+    ctx2.globalAlpha = 1;
+    drawGrid(ctx2, p, cam2.zoom, view);
+  }
+  function shadowPath(ctx2, o, sun) {
+    const s = sun * Math.PI / 180;
+    if (o.tree) {
+      const x = o.x - Math.cos(s) * o.width * 0.18, y = o.y - Math.sin(s) * o.width * 0.18, k = o.tree === "seca" ? 0.2 : 0.4;
+      ctx2.moveTo(x + o.width * k, y);
+      ctx2.ellipse(x, y, o.width * k, o.height * k, 0, 0, 7);
+      return;
+    }
+    for (const part of footprint(o)) {
+      const len = 14 + 22 * part.levels;
+      hull([...part.pts, ...part.pts.map((q) => ({ x: q.x - Math.cos(s) * len, y: q.y - Math.sin(s) * len }))]).forEach((q, i) => i ? ctx2.lineTo(q.x, q.y) : ctx2.moveTo(q.x, q.y));
+      ctx2.closePath();
+    }
+  }
+  function drawGrid(ctx2, p, zoom, v) {
+    const { type, size: s } = p.grid;
+    if (type === "none" || s * zoom < 8 || v.r <= v.l || v.b <= v.t)
+      return;
+    ctx2.save();
+    ctx2.beginPath();
+    ctx2.rect(0, 0, p.width, p.height);
+    ctx2.clip();
+    ctx2.strokeStyle = "rgba(60,45,25,.28)";
+    ctx2.lineWidth = 1 / zoom;
+    ctx2.beginPath();
+    if (type === "square") {
+      for (let x = Math.floor(v.l / s) * s; x <= v.r; x += s) {
+        ctx2.moveTo(x, v.t);
+        ctx2.lineTo(x, v.b);
+      }
+      for (let y = Math.floor(v.t / s) * s; y <= v.b; y += s) {
+        ctx2.moveTo(v.l, y);
+        ctx2.lineTo(v.r, y);
+      }
+    } else {
+      const R = s / Math.sqrt(3), dy = 1.5 * R;
+      for (let row = Math.floor(v.t / dy) - 1; row <= v.b / dy + 1; row++) {
+        for (let x = (Math.floor(v.l / s) - 1) * s + (row & 1) * s / 2; x <= v.r + s; x += s) {
+          for (let i = 0; i <= 6; i++) {
+            const a = Math.PI / 3 * i - Math.PI / 2, px = x + R * Math.cos(a), py = row * dy + R * Math.sin(a);
+            if (i)
+              ctx2.lineTo(px, py);
+            else
+              ctx2.moveTo(px, py);
+          }
+        }
+      }
+    }
+    ctx2.stroke();
+    ctx2.restore();
+  }
+
+  // dist/main.js
+  var $ = (id) => document.getElementById(id);
+  var canvas = $("mapa");
+  var ctx = canvas.getContext("2d");
+  var project = createProject();
+  var history = new History();
+  var cam = { x: 0, y: 0, zoom: 0.25 };
+  var selected = null;
+  var tool = "selecionar";
+  var active = "superficie";
+  var planting = false;
+  var queued = false;
+  var grip = null;
+  var HANDLES = [-1, 0, 1].flatMap((hx) => [-1, 0, 1].map((hy) => [hx, hy])).filter(([x, y]) => x || y);
+  function applySize(e) {
+    try {
+      const r = resizeMap(project, e);
+      history.push(project);
+      project = r.project;
+      cam.x += r.left;
+      cam.y += r.top;
+      status(`Mapa: ${Math.round(project.width)} \xD7 ${Math.round(project.height)} px.`);
+    } catch (err) {
+      status(err.message);
+    }
+    refresh();
+  }
+  function drawHandles() {
+    const e = grip?.e ?? { left: 0, top: 0, right: 0, bottom: 0 };
+    const x = -e.left, y = -e.top, w = project.width + e.left + e.right, h = project.height + e.top + e.bottom, k = 16 / cam.zoom;
+    ctx.strokeStyle = ctx.fillStyle = "#e0b95a";
+    ctx.lineWidth = 3 / cam.zoom;
+    ctx.strokeRect(x, y, w, h);
+    for (const [hx, hy] of HANDLES)
+      ctx.fillRect(x + w * (hx + 1) / 2 - k / 2, y + h * (hy + 1) / 2 - k / 2, k, k);
+  }
+  var LIB = "reino-masmorra-modelos";
+  var model = null;
+  function custom() {
+    try {
+      const list = JSON.parse(localStorage.getItem(LIB) ?? "[]");
+      parseProject(JSON.stringify({ ...createProject(), objects: list.map((m, i) => ({ ...m, id: String(i), layer: "superficie", x: 0, y: 0, rotation: 0 })) }));
+      return list;
+    } catch {
+      return [];
+    }
+  }
+  var place = (m, at) => {
+    const { category, ...data } = m;
+    return { ...structuredClone(data), id: newId(), layer: "superficie", ...at, rotation: 0 };
+  };
+  function thumb(m) {
+    const c = document.createElement("canvas"), g = c.getContext("2d"), k = 80 / (Math.max(m.width, m.height) + 140);
+    c.width = c.height = 80;
+    g.translate(40, 46);
+    g.scale(k, k);
+    drawBuilding(g, { ...place(m, { x: 0, y: 0 }), id: "mini-" + m.name }, 225, 0.4);
+    return c;
+  }
+  function library() {
+    const mine = custom(), all = [...TEMPLATES, ...mine], cats = [...new Set(all.map((m) => m.category))];
+    const sel = $("categoria"), cur = cats.includes(sel.value) ? sel.value : cats[0];
+    sel.replaceChildren(...cats.map((c) => new Option(c, c, false, c === cur)));
+    $("modelos").replaceChildren(...all.filter((m) => m.category === cur).map((m) => {
+      const b = document.createElement("button");
+      b.append(thumb(m), m.name);
+      b.ariaPressed = String(model?.name === m.name && model.category === m.category);
+      b.onclick = () => {
+        model = m;
+        active = "superficie";
+        library();
+        refresh();
+        status(`Clique no mapa para posicionar: ${m.name}.`);
+        if (matchMedia("(max-width:700px),(max-height:500px)").matches)
+          $("painel").classList.add("fechado");
+      };
+      if (m.category !== "Personalizadas")
+        return b;
+      const row = document.createElement("div"), del = document.createElement("button");
+      del.textContent = "Remover";
+      del.onclick = () => {
+        localStorage.setItem(LIB, JSON.stringify(mine.filter((x) => x.name !== m.name)));
+        model = null;
+        library();
+      };
+      row.append(b, del);
+      return row;
+    }));
+  }
+  function draw() {
+    if (queued)
+      return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      const dpr = Math.min(devicePixelRatio, 2), w = canvas.clientWidth, h = canvas.clientHeight;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      render(ctx, project, cam, selected, w, h, dpr);
+      if (tool === "mapa")
+        drawHandles();
+    });
+  }
+  var newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  var current = () => project.objects.find((o) => o.id === selected);
+  var editable = (id) => project.layers.some((l) => l.id === id && l.visible && !l.locked);
+  var status = (t2) => {
+    $("status").textContent = t2;
+  };
+  function refresh() {
+    const o = current();
+    $("props").hidden = !o;
+    $("casaprops").hidden = !!o?.tree;
+    if (o) {
+      $("nome").value = o.name;
+      $("larg").value = String(o.width);
+      $("comp").value = String(o.height);
+      $("rot").value = String(o.rotation);
+      $("cor").value = o.color;
+    }
+    if (o) {
+      $("telhado").value = o.roof ?? "duas";
+      $("formato").value = o.shape ?? "retangulo";
+      $("andares").value = String(o.floors ?? 1);
+      $("parede").value = o.wall ?? "reboco";
+      $("pobj").value = String(o.depth ?? "");
+    }
+    $("sol").value = String(project.sun ?? 225);
+    $("sombra").value = String(project.shadow ?? 0.4);
+    $("rw").value = String(Math.round(project.width));
+    $("rh").value = String(Math.round(project.height));
+    $("prof").value = String(project.depth ?? 0.25);
+    $("grid").value = project.grid.type;
+    $("celula").value = String(project.grid.size);
+    $("escala").value = String(project.grid.metersPerCell);
+    $("camadas").replaceChildren(...[...project.layers].reverse().map((l) => {
+      const row = document.createElement("div");
+      const check = (label, on, set) => {
+        const lab = document.createElement("label"), i = document.createElement("input");
+        i.type = "checkbox";
+        i.checked = on;
+        i.onchange = () => {
+          history.push(project);
+          set(i.checked);
+          if (!editable(l.id) && current()?.layer === l.id)
+            selected = null;
+          refresh();
+        };
+        lab.append(i, label);
+        return lab;
+      };
+      const op = document.createElement("input");
+      op.type = "range";
+      op.min = "0";
+      op.max = "1";
+      op.step = "0.05";
+      op.value = String(l.opacity);
+      op.ariaLabel = "Opacidade: " + l.name;
+      op.onpointerdown = () => history.push(project);
+      op.oninput = () => {
+        l.opacity = +op.value;
+        draw();
+      };
+      const b = document.createElement("button");
+      b.textContent = l.name;
+      b.ariaPressed = String(active === l.id);
+      b.onclick = () => {
+        if (b.ariaPressed === "true") {
+          active = "superficie";
+          neutral("Camada desativada.");
+          b.blur();
+          $("camadas").querySelectorAll("button").forEach((x) => x.ariaPressed = "false");
+          return;
+        }
+        active = l.id;
+        refresh();
+        status(`Camada ativa: ${l.name}.`);
+      };
+      row.append(b, check("Ver", l.visible, (v) => l.visible = v), check("Travar", l.locked, (v) => l.locked = v), op);
+      return row;
+    }));
+    draw();
+  }
+  function fit() {
+    const p = project;
+    const z = Math.min(canvas.clientWidth / p.width, canvas.clientHeight / p.height) * 0.95 || 0.25;
+    cam = { zoom: z, x: (p.width - canvas.clientWidth / z) / 2, y: (p.height - canvas.clientHeight / z) / 2 };
+    draw();
+  }
+  function load(p) {
+    project = p;
+    selected = null;
+    history = new History();
+    fit();
+    refresh();
+  }
+  $("centralizar").onclick = fit;
+  var pointers = /* @__PURE__ */ new Map();
+  var drag = null;
+  var pos = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  var snap = (p) => project.grid.type === "none" ? p : (project.grid.type === "hex" ? hexCenter : squareCenter)(p, project.grid.size);
+  canvas.oncontextmenu = (e) => e.preventDefault();
+  canvas.onpointerdown = (e) => {
+    if (e.button > 1)
+      return;
+    canvas.setPointerCapture(e.pointerId);
+    const s = pos(e);
+    pointers.set(e.pointerId, s);
+    if (pointers.size > 1) {
+      grip = null;
+      if (drag?.added) {
+        project = history.undo(project);
+        selected = null;
+        refresh();
+      }
+      drag = null;
+      return;
+    }
+    const w = toWorld(s, cam);
+    drag = { last: s, offset: { x: 0, y: 0 }, saved: false };
+    if (e.button === 1 || tool === "mover" || tool === "nenhum")
+      return;
+    if (tool === "pintar") {
+      if (!editable("superficie"))
+        return status("Superf\xEDcie travada ou oculta.");
+      history.push(project);
+      const pts = [w.x, w.y];
+      (project.terrain ??= []).push({ t: $("bioma").value, r: +$("pincel").value, pts });
+      drag.paint = pts;
+      drag.added = true;
+      return draw();
+    }
+    if (tool === "mapa") {
+      const near = HANDLES.find(([hx, hy]) => Math.hypot(w.x - project.width * (hx + 1) / 2, w.y - project.height * (hy + 1) / 2) * cam.zoom < 24);
+      if (near) {
+        grip = { hx: near[0], hy: near[1], start: w, e: { left: 0, top: 0, right: 0, bottom: 0 } };
+        drag = null;
+      }
+      return;
+    }
+    if (tool === "inserir") {
+      if (!editable(active))
+        return status("Camada travada ou oculta. Marque Ver e desmarque Travar.");
+      if (w.x < 0 || w.y < 0 || w.x > project.width || w.y > project.height)
+        return;
+      history.push(project);
+      const c = project.grid.size, token = active === "tokens", at = token ? snap(w) : w;
+      const kind = $("especie").value;
+      const side = Math.round(c * (kind === "arbusto" ? 1 : 2) * (0.85 + Math.random() * 0.4));
+      const o = planting ? { id: newId(), layer: "superficie", name: $("especie").selectedOptions[0].text, ...w, width: side, height: side, rotation: Math.floor(Math.random() * 360), color: "#4a7d34", tree: kind } : model && !token ? place(model, w) : {
+        id: newId(),
+        layer: active,
+        name: token ? "Token" : active === "subsolo" ? "Sala" : "Casa",
+        ...at,
+        width: token ? c * 0.85 : c * 3,
+        height: token ? c * 0.85 : c * 2,
+        rotation: 0,
+        roof: Math.random() < 0.5 ? "duas" : "quatro",
+        color: token ? "#8b2f2f" : active === "subsolo" ? "#4b4a55" : ["#b4532f", "#a8462a", "#5b5560", "#8a5a36"][Math.floor(Math.random() * 4)]
+      };
+      project.objects.push(o);
+      selected = o.id;
+      drag.added = true;
+      if (!token && !model && !planting) {
+        drag.obj = o;
+        drag.start = w;
+        drag.saved = true;
+      }
+      return refresh();
+    }
+    const order = project.layers.map((l) => l.id);
+    const hit = project.objects.filter((o) => editable(o.layer) && hitTest(o, w, o.depth ?? project.depth ?? 0.25)).sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer) || Number(!!a.tree) - Number(!!b.tree)).pop();
+    selected = hit?.id ?? null;
+    if (hit) {
+      drag.obj = hit;
+      drag.offset = { x: hit.x - w.x, y: hit.y - w.y };
+    }
+    refresh();
+  };
+  canvas.onpointermove = (e) => {
+    const prev = pointers.get(e.pointerId);
+    if (!prev)
+      return;
+    const s = pos(e);
+    if (pointers.size === 2) {
+      const other = [...pointers].find(([id]) => id !== e.pointerId)[1];
+      const mid = { x: (s.x + other.x) / 2, y: (s.y + other.y) / 2 };
+      cam.x -= (s.x - prev.x) / 2 / cam.zoom;
+      cam.y -= (s.y - prev.y) / 2 / cam.zoom;
+      cam = zoomAt(cam, mid, (Math.hypot(s.x - other.x, s.y - other.y) || 1) / (Math.hypot(prev.x - other.x, prev.y - other.y) || 1));
+    } else if (drag?.paint) {
+      const w = toWorld(s, cam), p = drag.paint;
+      if (Math.hypot(w.x - p[p.length - 2], w.y - p[p.length - 1]) > +$("pincel").value / 4)
+        p.push(Math.round(w.x), Math.round(w.y));
+    } else if (grip) {
+      const w = toWorld(s, cam), dx = w.x - grip.start.x, dy = w.y - grip.start.y;
+      grip.e = { left: grip.hx < 0 ? -dx : 0, right: grip.hx > 0 ? dx : 0, top: grip.hy < 0 ? -dy : 0, bottom: grip.hy > 0 ? dy : 0 };
+    } else if (drag?.obj && drag.start) {
+      const w = toWorld(s, cam), c = project.grid.size, dx = w.x - drag.start.x, dy = w.y - drag.start.y;
+      if (Math.hypot(dx, dy) > c / 2)
+        Object.assign(drag.obj, {
+          x: drag.start.x + dx / 2,
+          y: drag.start.y + dy / 2,
+          width: Math.round(Math.max(c, Math.abs(dx))),
+          height: Math.round(Math.max(c, Math.abs(dy)))
+        });
+    } else if (drag) {
+      if (drag.obj) {
+        if (!drag.saved && Math.hypot(s.x - drag.last.x, s.y - drag.last.y) < 4)
+          return;
+        if (!drag.saved) {
+          history.push(project);
+          drag.saved = true;
+        }
+        const w = toWorld(s, cam), t2 = { x: w.x + drag.offset.x, y: w.y + drag.offset.y };
+        Object.assign(drag.obj, drag.obj.layer === "tokens" ? snap(t2) : t2);
+      } else {
+        cam.x -= (s.x - drag.last.x) / cam.zoom;
+        cam.y -= (s.y - drag.last.y) / cam.zoom;
+        drag.last = s;
+      }
+    }
+    pointers.set(e.pointerId, s);
+    draw();
+  };
+  canvas.onpointerup = canvas.onpointercancel = (e) => {
+    pointers.delete(e.pointerId);
+    const g = grip;
+    grip = null;
+    if (g && e.type === "pointerup")
+      applySize(g.e);
+    const drew = drag?.start;
+    drag = null;
+    if (drew)
+      refresh();
+  };
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    cam = zoomAt(cam, pos(e), Math.exp(-e.deltaY * 15e-4));
+    draw();
+  }, { passive: false });
+  var toolButtons = Array.from(document.querySelectorAll("[data-tool]"));
+  function neutral(text) {
+    tool = "nenhum";
+    model = null;
+    planting = false;
+    selected = null;
+    grip = null;
+    $("bioma").hidden = $("pincel").hidden = true;
+    $("biblioteca").hidden = true;
+    $("especie").hidden = true;
+    canvas.style.cursor = "grab";
+    toolButtons.forEach((x) => x.ariaPressed = "false");
+    refresh();
+    status(text);
+  }
+  for (const b of toolButtons)
+    b.onclick = () => {
+      if (b.ariaPressed === "true")
+        return neutral("Nenhuma ferramenta ativa. Arraste para mover o mapa.");
+      tool = b.dataset.tool;
+      planting = !!b.dataset.tree;
+      $("especie").hidden = !planting;
+      $("bioma").hidden = $("pincel").hidden = tool !== "pintar";
+      if (tool === "pintar") {
+        active = "superficie";
+        selected = null;
+      }
+      toolButtons.forEach((x) => x.ariaPressed = String(x === b));
+      const add = b.dataset.add;
+      if (add)
+        active = add === "superficie" && active === "subsolo" ? planting ? add : "subsolo" : add;
+      model = null;
+      $("biblioteca").hidden = !b.dataset.lib;
+      if (b.dataset.lib) {
+        tool = "inserir";
+        library();
+        $("painel").classList.remove("fechado");
+      }
+      canvas.style.cursor = tool === "inserir" ? "crosshair" : tool === "mover" ? "grab" : "default";
+      refresh();
+      const layer = project.layers.find((l) => l.id === active);
+      status(tool === "mover" ? "Arraste o mapa para mover a c\xE2mera." : tool === "selecionar" ? "Clique num objeto e arraste." : tool === "pintar" ? "Arraste no mapa para pintar o terreno." : tool === "mapa" ? "Arraste uma al\xE7a amarela ou digite o novo tamanho." : editable(active) ? `Clique no mapa para adicionar em ${layer.name}.` : `A camada ${layer.name} est\xE1 travada ou oculta. Marque Ver e desmarque Travar.`);
+    };
+  function edit(fn) {
+    const o = current();
+    if (!o || !editable(o.layer))
+      return;
+    history.push(project);
+    fn(o);
+    refresh();
+  }
+  var within = (v, min, old) => Number.isFinite(+v) && +v >= min && +v <= 1e5 ? +v : old;
+  $("telhado").onchange = () => edit((o) => o.roof = $("telhado").value);
+  for (const id of ["sol", "sombra"]) {
+    $(id).onpointerdown = () => history.push(project);
+  }
+  $("sol").oninput = () => {
+    project.sun = +$("sol").value;
+    draw();
+  };
+  $("sombra").oninput = () => {
+    project.shadow = +$("sombra").value;
+    draw();
+  };
+  $("formato").onchange = () => edit((o) => {
+    o.shape = $("formato").value;
+    delete o.parts;
+  });
+  $("parede").onchange = () => edit((o) => o.wall = $("parede").value);
+  $("pobj").onchange = () => edit((o) => {
+    if ($("pobj").value === "")
+      delete o.depth;
+    else
+      o.depth = +$("pobj").value;
+  });
+  for (const [id, f] of [["menor", 1 / 1.1], ["maior", 1.1]])
+    $(id).onclick = () => edit((o) => {
+      o.width = Math.max(16, Math.round(o.width * f));
+      o.height = Math.max(16, Math.round(o.height * f));
+    });
+  $("guardar").onclick = () => {
+    const o = current();
+    if (!o || o.layer !== "superficie")
+      return status("Selecione uma constru\xE7\xE3o da superf\xEDcie.");
+    const { id, layer, x, y, rotation, ...data } = o, mine = custom().filter((m) => m.name !== o.name);
+    try {
+      localStorage.setItem(LIB, JSON.stringify([...mine, { ...data, category: "Personalizadas" }]));
+      status(`"${o.name}" salva na biblioteca.`);
+      library();
+    } catch {
+      status("N\xE3o foi poss\xEDvel salvar na biblioteca.");
+    }
+  };
+  $("categoria").onchange = () => library();
+  $("andares").onchange = () => edit((o) => o.floors = +$("andares").value);
+  $("prof").onchange = () => {
+    history.push(project);
+    project.depth = +$("prof").value;
+    draw();
+  };
+  $("aplicar").onclick = () => {
+    const dw = +$("rw").value - Math.round(project.width), dh = +$("rh").value - Math.round(project.height);
+    const a = +$("ancora").value;
+    applySize({ left: dw * a, right: dw * (1 - a), top: dh * a, bottom: dh * (1 - a) });
+  };
+  $("nome").onchange = () => edit((o) => o.name = $("nome").value);
+  $("cor").onchange = () => edit((o) => o.color = $("cor").value);
+  $("larg").onchange = () => edit((o) => o.width = within($("larg").value, 1, o.width));
+  $("comp").onchange = () => edit((o) => o.height = within($("comp").value, 1, o.height));
+  $("rot").onchange = () => edit((o) => o.rotation = within($("rot").value, -360, o.rotation));
+  var remove = () => edit((o) => {
+    project.objects = project.objects.filter((x) => x !== o);
+    selected = null;
+  });
+  $("excluir").onclick = remove;
+  $("duplicar").onclick = () => edit((o) => {
+    const c = { ...o, id: newId(), x: o.x + project.grid.size, y: o.y };
+    project.objects.push(c);
+    selected = c.id;
+  });
+  function setGrid() {
+    history.push(project);
+    const g = project.grid;
+    g.type = $("grid").value;
+    g.size = within($("celula").value, 16, g.size) > 512 ? 512 : within($("celula").value, 16, g.size);
+    g.metersPerCell = within($("escala").value, 0.1, g.metersPerCell);
+    refresh();
+  }
+  $("grid").onchange = $("celula").onchange = $("escala").onchange = setGrid;
+  $("novo").onclick = () => {
+    const [w, h] = [+$("mw").value, +$("mh").value];
+    if (!(w >= 256 && w <= 16e3 && h >= 256 && h <= 16e3))
+      return status("Use dimens\xF5es entre 256 e 16000.");
+    if (!project.objects.length || confirm("Descartar o mapa atual? Salve ou exporte antes."))
+      load(createProject(w, h));
+  };
+  $("preset").onchange = () => {
+    const [w, h] = $("preset").value.split("x");
+    $("mw").value = w;
+    $("mh").value = h;
+  };
+  var undo = () => {
+    project = history.undo(project);
+    selected = null;
+    refresh();
+  };
+  var redo = () => {
+    project = history.redo(project);
+    selected = null;
+    refresh();
+  };
+  $("desfazer").onclick = undo;
+  $("refazer").onclick = redo;
+  function showSaves() {
+    $("lista").replaceChildren(...listSaves(localStorage).map((save) => {
+      const row = document.createElement("div"), label = document.createElement("strong");
+      label.textContent = save.name + (save.date ? " \xB7 " + new Date(save.date).toLocaleString("pt-BR") : "");
+      const action = (text, fn) => {
+        const b = document.createElement("button");
+        b.textContent = text;
+        b.onclick = () => {
+          try {
+            fn();
+          } catch (e) {
+            status(e.message);
+            alert(e.message);
+          }
+        };
+        return b;
+      };
+      row.append(label, action("Carregar", () => {
+        if (!confirm(`Carregar "${save.name}"? O que n\xE3o foi salvo ser\xE1 perdido.`))
+          return;
+        load(readSave(localStorage, save.name));
+        $("saves").close();
+        status(`Carregado: ${save.name}.`);
+      }), action("Sobrescrever", () => {
+        if (confirm(`Substituir "${save.name}" pelo mapa atual?`)) {
+          writeSave(localStorage, save.name, project);
+          showSaves();
+        }
+      }), action("Excluir", () => {
+        if (confirm(`Excluir "${save.name}"?`)) {
+          deleteSave(localStorage, save.name);
+          showSaves();
+        }
+      }));
+      return row;
+    }));
+  }
+  $("abrirsaves").onclick = () => {
+    showSaves();
+    $("saves").showModal();
+  };
+  $("fechar").onclick = () => $("saves").close();
+  $("novosave").onclick = () => {
+    const name = $("nomesave").value.trim() || `Mapa ${listSaves(localStorage).length + 1}`;
+    if (listSaves(localStorage).some((x) => x.name === name) && !confirm(`J\xE1 existe "${name}". Substituir?`))
+      return;
+    try {
+      writeSave(localStorage, name, project);
+      $("nomesave").value = "";
+      showSaves();
+      status(`Salvo: ${name}.`);
+    } catch {
+      alert("Sem espa\xE7o no navegador. Exporte o JSON ou exclua saves antigos.");
+    }
+  };
+  $("exportar").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(project)], { type: "application/json" }));
+    a.download = "mapa.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1e3);
+  };
+  $("arquivo").onchange = async () => {
+    const f = $("arquivo").files?.[0];
+    if (!f)
+      return;
+    try {
+      load(parseProject(await f.text()));
+      status("Projeto importado.");
+    } catch (e) {
+      status(e.message);
+    }
+    $("arquivo").value = "";
+  };
+  $("menu").onclick = () => $("painel").classList.toggle("fechado");
+  addEventListener("keydown", (e) => {
+    if (e.target.matches("input,select"))
+      return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      e.shiftKey ? redo() : undo();
+    } else if (e.key === "Delete")
+      remove();
+  });
+  var seen = { w: 0, h: 0 };
+  new ResizeObserver(() => {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (seen.w) {
+      cam.x += (seen.w - w) / 2 / cam.zoom;
+      cam.y += (seen.h - h) / 2 / cam.zoom;
+    }
+    seen = { w, h };
+    draw();
+  }).observe(canvas);
+  load(project);
+})();
+});</script></body></html>
