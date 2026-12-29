@@ -5,6 +5,7 @@ import { resizeMap, type Edges } from './resize.js';
 import { TEMPLATES, type Template } from './library.js';
 import { drawBuilding } from './building.js';
 import { deleteSave, listSaves, readSave, writeSave } from './saves.js';
+import { isRelief, rank } from './shapes.js';
 import { render } from './render.js';
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
@@ -152,18 +153,18 @@ canvas.onpointerdown = e => {
     history.push(project);
     const c = project.grid.size, token = active === 'tokens', at = token ? snap(w) : w;
     const kind = $('especie').value as NonNullable<MapObject['tree']>;
-    const side = Math.round(c * (kind === 'arbusto' ? 1 : 2) * (0.85 + Math.random() * 0.4));
+    const side = Math.round(c * ({ arbusto: 1, montanha: 9, colina: 6, pinheiro: 2.4 }[kind as 'arbusto'] ?? 2) * (0.85 + Math.random() * 0.4));
     const o: MapObject = planting ? { id: newId(), layer: 'superficie', name: $<HTMLSelectElement>('especie').selectedOptions[0]!.text, ...w, width: side, height: side, rotation: Math.floor(Math.random() * 360), color: '#4a7d34', tree: kind }
       : model && !token ? place(model, w) : { id: newId(), layer: active, name: token ? 'Token' : active === 'subsolo' ? 'Sala' : 'Casa', ...at,
       width: token ? c * 0.85 : c * 3, height: token ? c * 0.85 : c * 2, rotation: 0, roof: Math.random() < 0.5 ? 'duas' : 'quatro',
       color: token ? '#8b2f2f' : active === 'subsolo' ? '#4b4a55' : ['#b4532f', '#a8462a', '#5b5560', '#8a5a36'][Math.floor(Math.random() * 4)]! };
     project.objects.push(o); selected = o.id;
     drag.added = true;
-    if (!token && !model && !planting) { drag.obj = o; drag.start = w; drag.saved = true; }
+    if (!token && !model && (!planting || isRelief(o))) { drag.obj = o; drag.start = w; drag.saved = true; }
     return refresh();
   }
   const order = project.layers.map(l => l.id);
-  const hit = project.objects.filter(o => editable(o.layer) && hitTest(o, w, o.depth ?? project.depth ?? 0.25)).sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer) || Number(!!a.tree) - Number(!!b.tree)).pop();
+  const hit = project.objects.filter(o => editable(o.layer) && hitTest(o, w, o.depth ?? project.depth ?? 0.25)).sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer) || rank(a) - rank(b)).pop();
   selected = hit?.id ?? null;
   if (hit) { drag.obj = hit; drag.offset = { x: hit.x - w.x, y: hit.y - w.y }; }
   refresh();

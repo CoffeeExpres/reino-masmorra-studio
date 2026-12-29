@@ -23,5 +23,5 @@ export const TEMPLATES: Template[] = [
   t('Rurais', 'Moinho', 3, 3, 2, WOOD, 'reboco', [[.1, .1, .9, .9, 1, 1]], 'pas'),
 ];
 // profundidade própria por tipo; "Do mapa" no painel volta ao padrão global
-const DEPTH: Record<string, number> = { 'Casa simples': .25, 'Casa nobre': .25, 'Casa com pátio': .25, Taverna: .35, 'Estalagem': .35, Templo: .5, Torre: .75, Castelo: .75 };
+const DEPTH: Record<string, number> = { 'Casa simples': .25, 'Casa nobre': .5, 'Casa com pátio': .25, Taverna: .35, 'Estalagem': .35, Templo: .5, Torre: .75, Castelo: .75 };
 for (const m of TEMPLATES) { const d = DEPTH[m.name]; if (d !== undefined) m.depth = d; }

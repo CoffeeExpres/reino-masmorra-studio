@@ -25,3 +25,6 @@ export function footprint(o: MapObject): Part[] {
   });
 }
 export const LEVEL_PX = 48;
+export const isRelief = (o: MapObject) => o.tree === 'montanha' || o.tree === 'colina';
+/** Ordem de desenho e de seleção: relevo, construções, arbustos, árvores, pinheiros. */
+export const rank = (o: MapObject) => isRelief(o) ? 0 : !o.tree ? 1 : o.tree === 'arbusto' ? 2 : o.tree === 'pinheiro' ? 4 : 3;

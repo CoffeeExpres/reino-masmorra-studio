@@ -21,13 +21,13 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
 @media(max-height:500px){header{padding:3px}aside{top:49px;left:auto;width:17rem;max-height:none}}
 </style></head><body>
 <header><button id="menu">Painel</button>
-<button data-tool="selecionar" aria-pressed="true">Selecionar</button><button data-tool="inserir" data-add="superficie">Casa / sala</button><button data-tool="inserir" data-add="tokens">Adicionar token</button><button data-tool="inserir" data-add="superficie" data-tree="1">Árvores</button><select id="especie" aria-label="Espécie" hidden><option value="comum">Árvore comum</option><option value="cerejeira">Cerejeira</option><option value="pinheiro">Pinheiro</option><option value="seca">Árvore seca</option><option value="arbusto">Arbusto</option></select><button data-tool="pintar">Terreno</button><select id="bioma" aria-label="Terreno" hidden><option value="grama">Grama</option><option value="terra">Terra</option><option value="pedra">Pedra</option><option value="areia">Areia</option><option value="neve">Neve</option><option value="agua">Água</option><option value="apagar">Apagar terreno</option></select><select id="pincel" aria-label="Pincel" hidden><option value="32">Pincel fino</option><option value="96" selected>Pincel médio</option><option value="256">Pincel grande</option><option value="640">Pincel enorme</option></select><button data-tool="mover">Mover câmera</button>
+<button data-tool="selecionar" aria-pressed="true">Selecionar</button><button data-tool="inserir" data-add="superficie">Casa / sala</button><button data-tool="inserir" data-add="tokens">Adicionar token</button><button data-tool="inserir" data-add="superficie" data-tree="1">Natureza</button><select id="especie" aria-label="Espécie" hidden><option value="comum">Árvore comum</option><option value="cerejeira">Cerejeira</option><option value="pinheiro">Pinheiro</option><option value="seca">Árvore seca</option><option value="arbusto">Arbusto</option><option value="montanha">Montanha</option><option value="colina">Colina</option></select><button data-tool="pintar">Terreno</button><select id="bioma" aria-label="Terreno" hidden><option value="grama">Grama</option><option value="terra">Terra</option><option value="pedra">Pedra</option><option value="areia">Areia</option><option value="neve">Neve</option><option value="agua">Água</option><option value="apagar">Apagar terreno</option></select><select id="pincel" aria-label="Pincel" hidden><option value="32">Pincel fino</option><option value="96" selected>Pincel médio</option><option value="256">Pincel grande</option><option value="640">Pincel enorme</option></select><button data-tool="mover">Mover câmera</button>
 <button data-tool="inserir" data-lib="1">Biblioteca</button><button data-tool="mapa">Redimensionar mapa</button><button id="centralizar">Centralizar</button><button id="desfazer">Desfazer</button><button id="refazer">Refazer</button>
 <button id="abrirsaves">Saves</button><button id="exportar">Exportar JSON</button>
 <label class="arq">Importar JSON<input id="arquivo" type="file" accept=".json,application/json"></label></header>
 <main><canvas id="mapa" aria-label="Mapa"></canvas></main>
 <aside id="painel" class="fechado">
-<div id="status" role="status">Escolha Adicionar Casa / sala ou token. Clique, ou arraste para definir o tamanho da casa.</div>
+<div id="status" role="status">Versão 9. Escolha Casa / sala ou token. Clique, ou arraste para definir o tamanho da casa.</div>
 <div id="biblioteca" hidden><label>Categoria<select id="categoria"></select></label><div id="modelos"></div></div>
 <div id="camadas"></div>
 <div id="props" hidden>
@@ -69,6 +69,8 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     });
   }
   var LEVEL_PX = 48;
+  var isRelief = (o) => o.tree === "montanha" || o.tree === "colina";
+  var rank = (o) => isRelief(o) ? 0 : !o.tree ? 1 : o.tree === "arbusto" ? 2 : o.tree === "pinheiro" ? 4 : 3;
 
   // dist/math.js
   var clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -169,7 +171,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
       fail("formato das constru\xE7\xF5es");
     if (!d.objects.every((o) => (o.depth === void 0 || num(o.depth, 0, 0.75)) && (o.wall === void 0 || ["reboco", "pedra", "madeira"].includes(o.wall)) && (o.detail === void 0 || ["chamine", "placa", "forja", "sol", "bandeira", "relogio", "feno", "pas", "ameias"].includes(o.detail)) && (o.parts === void 0 || Array.isArray(o.parts) && o.parts.length > 0 && o.parts.length <= 40 && o.parts.every((r) => Array.isArray(r) && (r.length === 5 || r.length === 6) && r.every((v) => num(v, 0, 4))))))
       fail("modelo de constru\xE7\xE3o");
-    if (!d.objects.every((o) => o.tree === void 0 || ["comum", "pinheiro", "cerejeira", "seca", "arbusto"].includes(o.tree)))
+    if (!d.objects.every((o) => o.tree === void 0 || ["comum", "pinheiro", "cerejeira", "seca", "arbusto", "montanha", "colina"].includes(o.tree)))
       fail("\xE1rvores");
     if (d.terrain !== void 0 && !(Array.isArray(d.terrain) && d.terrain.every((s) => s && ["grama", "terra", "pedra", "areia", "neve", "agua", "apagar"].includes(s.t) && num(s.r, 4, 1e3) && Array.isArray(s.pts) && s.pts.length >= 2 && s.pts.length % 2 === 0 && s.pts.every((v) => num(v)))))
       fail("terreno");
@@ -253,7 +255,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     t("Rurais", "Celeiro", 5, 4, 1, "#8d3b2b", "madeira", [[0, 0, 0.7, 1, 1.3], [0.7, 0.2, 1, 0.8, 0.7]], "feno"),
     t("Rurais", "Moinho", 3, 3, 2, WOOD, "reboco", [[0.1, 0.1, 0.9, 0.9, 1, 1]], "pas")
   ];
-  var DEPTH = { "Casa simples": 0.25, "Casa nobre": 0.25, "Casa com p\xE1tio": 0.25, Taverna: 0.35, "Estalagem": 0.35, Templo: 0.5, Torre: 0.75, Castelo: 0.75 };
+  var DEPTH = { "Casa simples": 0.25, "Casa nobre": 0.5, "Casa com p\xE1tio": 0.25, Taverna: 0.35, "Estalagem": 0.35, Templo: 0.5, Torre: 0.75, Castelo: 0.75 };
   for (const m of TEMPLATES) {
     const d = DEPTH[m.name];
     if (d !== void 0)
@@ -427,49 +429,64 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     pts.forEach((p, i) => i ? ctx2.lineTo(p.x, p.y - lift) : ctx2.moveTo(p.x, p.y - lift));
     ctx2.closePath();
   }
+  function raise(part, H) {
+    const xs = part.pts.map((p) => p.x), span = Math.max(...xs) - Math.min(...xs);
+    const k = 1 - 2 * Math.min(H * 0.45, span * 0.12) / span;
+    return { k, top: (p) => ({ x: part.cx + (p.x - part.cx) * k, y: p.y - H }) };
+  }
+  var mix = (a, b, t2) => ({ x: a.x + (b.x - a.x) * t2, y: a.y + (b.y - a.y) * t2 });
   function walls(ctx2, part, H, sun, door, o_wall) {
-    const s = sun * Math.PI / 180;
+    const s = sun * Math.PI / 180, { top } = raise(part, H);
     part.pts.forEach((a, i) => {
       const b = part.pts[(i + 1) % part.pts.length], len = Math.hypot(b.x - a.x, b.y - a.y);
       const nx = (b.y - a.y) / len, ny = (a.x - b.x) / len;
-      if (ny <= 0.05)
+      if (ny < -0.05)
         return;
       ctx2.fillStyle = shade({ reboco: "#d3c29c", pedra: "#99948a", madeira: "#96683c" }[o_wall], 0.75 + 0.3 * (nx * Math.cos(s) + ny * Math.sin(s)));
       ctx2.beginPath();
-      path(ctx2, [a, b, { x: b.x, y: b.y - H }, { x: a.x, y: a.y - H }]);
+      path(ctx2, [a, b, top(b), top(a)]);
       ctx2.fill();
+      const at = (t2, up) => mix(mix(a, b, t2), mix(top(a), top(b), t2), up);
       if (o_wall !== "reboco") {
-        ctx2.save();
-        ctx2.clip();
         ctx2.strokeStyle = "rgba(25,15,5,.45)";
         ctx2.lineWidth = 1;
         ctx2.beginPath();
-        const line = (t2, y0, u, y1) => {
-          ctx2.moveTo(a.x + (b.x - a.x) * t2, a.y + (b.y - a.y) * t2 - y0);
-          ctx2.lineTo(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u - y1);
+        const line = (p, q) => {
+          ctx2.moveTo(p.x, p.y);
+          ctx2.lineTo(q.x, q.y);
         };
         if (o_wall === "madeira")
-          for (let d = 0; d < len; d += 7)
-            line(d / len, 0, d / len, H);
+          for (let d = 7; d < len; d += 7)
+            line(at(d / len, 0), at(d / len, 1));
         else
-          for (let y = 0, row = 0; y < H; y += 8, row++) {
-            line(0, y, 1, y);
-            for (let d = row % 2 * 9; d < len; d += 18)
-              line(d / len, y, d / len, y + 8);
+          for (let y = 8, row = 0; y < H; y += 8, row++) {
+            line(at(0, y / H), at(1, y / H));
+            for (let d = 9 + row % 2 * 9; d < len; d += 18)
+              line(at(d / len, y / H), at(d / len, Math.max(0, y - 8) / H));
           }
         ctx2.stroke();
-        ctx2.restore();
       }
-      const floors = Math.max(1, Math.round(part.levels)), fh = H / floors, n = Math.floor(len / 40);
-      if (fh < 8 || part.round && i % 3)
+      const floors = Math.max(1, Math.round(part.levels)), fh = H / floors;
+      if (H < 8 || part.round && i % 3)
         return;
-      for (let k = 0; k < Math.max(part.round ? 1 : 0, n); k++) {
-        const t2 = (k + 0.5) / Math.max(1, n), x = a.x + (b.x - a.x) * t2, y = a.y + (b.y - a.y) * t2;
-        for (let f = 0; f < floors; f++) {
-          const isDoor = door && f === 0 && k === n >> 1 && ny > 0.7, base = y - fh * f;
-          opening(ctx2, x, base, fh, isDoor, o_wall === "pedra");
+      if (ny <= 0.35) {
+        ctx2.fillStyle = "#2f4658";
+        for (let d = 36; d < len - 12; d += 44) {
+          ctx2.beginPath();
+          path(ctx2, [at(d / len, 0.25), at((d + 12) / len, 0.25), at((d + 12) / len, 0.7), at(d / len, 0.7)]);
+          ctx2.fill();
         }
+        return;
       }
+      const n = Math.max(1, Math.floor(len / 40));
+      for (let k = 0; k < n; k++)
+        for (let f = 0; f < floors; f++) {
+          const isDoor = door && f === 0 && k === n >> 1, p = at((k + 0.5) / n, f / floors);
+          if (isDoor)
+            opening(ctx2, p.x, p.y, Math.max(fh, Math.min(H, 24)), true, o_wall === "pedra");
+          else if (fh >= 8 && !(door && f > 0 && k === n >> 1 && fh < 20))
+            opening(ctx2, p.x, p.y, fh, false, o_wall === "pedra");
+        }
     });
   }
   function opening(g, x, base, fh, door, arch) {
@@ -516,20 +533,20 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     parts.forEach((part, index) => {
       const H = part.levels * LEVEL_PX * depth;
       if (H > 0)
-        walls(ctx2, part, H, sun, index === parts.length - 1, o.wall ?? "reboco");
+        walls(ctx2, part, H, sun, part.levels >= 0.6, o.wall ?? "reboco");
       if (o.detail === "ameias") {
         ctx2.fillStyle = o.color;
         ctx2.strokeStyle = shade("#8f8b83", 0.5);
         ctx2.lineWidth = 2;
         ctx2.beginPath();
-        path(ctx2, part.pts, H);
+        path(ctx2, part.pts.map(raise(part, H).top));
         ctx2.fill();
         ctx2.stroke();
         ctx2.fillStyle = shade("#8f8b83", 1.25);
         part.pts.forEach((a, i) => {
-          const b = part.pts[(i + 1) % part.pts.length], n = Math.max(1, Math.floor(Math.hypot(b.x - a.x, b.y - a.y) / 28));
+          const t2 = raise(part, H).top, b = part.pts[(i + 1) % part.pts.length], n = Math.max(1, Math.floor(Math.hypot(b.x - a.x, b.y - a.y) / 28));
           for (let k = 0; k < n; k++) {
-            const x = a.x + (b.x - a.x) * k / n, y = a.y + (b.y - a.y) * k / n - H;
+            const { x, y } = mix(t2(a), t2(b), k / n);
             ctx2.fillRect(x - 6, y - 6, 12, 12);
             ctx2.strokeRect(x - 6, y - 6, 12, 12);
           }
@@ -540,13 +557,14 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
           const b = part.pts[(i + 1) % part.pts.length], m = Math.atan2((a.y + b.y) / 2 - part.cy, (a.x + b.x) / 2 - part.cx);
           ctx2.fillStyle = ctx2.strokeStyle = shade(o.color, 1 + 0.35 * Math.cos(m - s));
           ctx2.beginPath();
-          path(ctx2, [{ x: a.x, y: a.y - H }, { x: b.x, y: b.y - H }, top]);
+          path(ctx2, [raise(part, H).top(a), raise(part, H).top(b), top]);
           ctx2.fill();
           ctx2.stroke();
         });
       } else {
         ctx2.save();
         ctx2.translate(part.cx, part.cy - H);
+        ctx2.scale(raise(part, H).k, 1);
         ctx2.rotate(o.rotation * Math.PI / 180);
         const roof = { ...o, id: o.id + index, width: part.w, height: part.h };
         ctx2.drawImage(houseSprite(roof, sun), -part.w / 2, -part.h / 2, part.w, part.h);
@@ -657,8 +675,57 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
     ctx2.restore();
   }
 
-  // dist/tree.js
+  // dist/relief.js
   var cache2 = /* @__PURE__ */ new Map();
+  function reliefSprite(o, sun) {
+    const key = [o.id, o.width, o.height, o.tree, Math.round(sun / 15), o.rotation].join();
+    const hit = cache2.get(key);
+    if (hit)
+      return hit;
+    const N = 160, c = document.createElement("canvas"), g = c.getContext("2d"), img = g.createImageData(N, N);
+    c.width = c.height = N;
+    const seed = [...o.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 9973, 7);
+    const hash = (x, y) => {
+      const v = Math.sin(x * 127.1 + y * 311.7 + seed) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    const noise = (x, y) => {
+      const i = Math.floor(x), j = Math.floor(y), u = (x - i) ** 2 * (3 - 2 * (x - i)), v = (y - j) ** 2 * (3 - 2 * (y - j));
+      return (hash(i, j) * (1 - u) + hash(i + 1, j) * u) * (1 - v) + (hash(i, j + 1) * (1 - u) + hash(i + 1, j + 1) * u) * v;
+    };
+    const rocky = o.tree === "montanha";
+    const height = (px, py) => {
+      const x = px / N * 2 - 1, y = py / N * 2 - 1;
+      const fall = Math.max(0, 1 - Math.hypot(x, y) * (0.85 + 0.5 * noise(x * 2 + 9, y * 2 + 9)));
+      if (!rocky)
+        return fall ** 1.3 * (0.8 + 0.2 * noise(x * 4, y * 4)) * 0.55;
+      let ridge = 0;
+      for (let k = 0, f = 2.5, a = 0.55; k < 4; k++, f *= 2.1, a *= 0.5)
+        ridge += a * (1 - Math.abs(noise(x * f, y * f) * 2 - 1));
+      return fall * (0.25 + ridge * 0.85);
+    };
+    const s = (sun - o.rotation) * Math.PI / 180, lx = Math.cos(s), ly = Math.sin(s);
+    for (let y = 0; y < N; y++)
+      for (let x = 0; x < N; x++) {
+        const h = height(x, y);
+        if (h <= 0.01)
+          continue;
+        const dx = height(x + 1, y) - h, dy = height(x, y + 1) - h;
+        const light = Math.max(0.45, Math.min(1.45, 1 - (dx * lx + dy * ly) * (rocky ? 22 : 30)));
+        const base = !rocky ? [132, 152, 78] : h > 0.66 ? [235, 240, 244] : h > 0.22 ? [142, 134, 122] : [128, 136, 86];
+        const contour = Math.floor(h * 12) !== Math.floor(height(x + 1, y) * 12) || Math.floor(h * 12) !== Math.floor(height(x, y + 1) * 12);
+        const k = light * (contour ? 0.82 : 1), i = (y * N + x) * 4;
+        img.data.set([base[0] * k, base[1] * k, base[2] * k, Math.min(255, h * 1800)], i);
+      }
+    g.putImageData(img, 0, 0);
+    if (cache2.size > 80)
+      cache2.delete(cache2.keys().next().value);
+    cache2.set(key, c);
+    return c;
+  }
+
+  // dist/tree.js
+  var cache3 = /* @__PURE__ */ new Map();
   var COLORS = {
     comum: ["#2f5a2a", "#4a7d34", "#7aa847"],
     cerejeira: ["#b9557f", "#e58fb4", "#fbd0e2"],
@@ -668,7 +735,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
   };
   function treeSprite(o, sun) {
     const kind = o.tree, key = [o.id, o.width, o.height, kind, Math.round(sun / 15), o.rotation].join();
-    const hit = cache2.get(key);
+    const hit = cache3.get(key);
     if (hit)
       return hit;
     let seed = [...o.id].reduce((h, c2) => Math.imul(h ^ c2.charCodeAt(0), 16777619), 2166136261);
@@ -737,9 +804,9 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
         disc(Math.cos(a) * d, Math.sin(a) * d, R * 0.025 * (1 + rnd()));
       }
     }
-    if (cache2.size > 400)
-      cache2.delete(cache2.keys().next().value);
-    cache2.set(key, c);
+    if (cache3.size > 400)
+      cache3.delete(cache3.keys().next().value);
+    cache3.set(key, c);
     return c;
   }
 
@@ -768,7 +835,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
         ctx2.clip();
         drawTerrain(ctx2, p.terrain ?? [], view);
         ctx2.restore();
-        list.sort((a, b) => Number(!!a.tree) - Number(!!b.tree) || a.y - b.y);
+        list.sort((a, b) => rank(a) - rank(b) || a.y - b.y);
         ctx2.fillStyle = `rgba(30,18,8,${p.shadow ?? 0.4})`;
         ctx2.beginPath();
         for (const o of list)
@@ -788,7 +855,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
           ctx2.save();
           ctx2.translate(o.x, o.y);
           ctx2.rotate(o.rotation * Math.PI / 180);
-          ctx2.drawImage(treeSprite(o, sun), -o.width / 2, -o.height / 2, o.width, o.height);
+          ctx2.drawImage(isRelief(o) ? reliefSprite(o, sun) : treeSprite(o, sun), -o.width / 2, -o.height / 2, o.width, o.height);
           ctx2.restore();
         } else if (house)
           drawBuilding(ctx2, o, sun, o.depth ?? depth);
@@ -823,8 +890,11 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
   }
   function shadowPath(ctx2, o, sun) {
     const s = sun * Math.PI / 180;
+    if (isRelief(o))
+      return;
     if (o.tree) {
-      const x = o.x - Math.cos(s) * o.width * 0.18, y = o.y - Math.sin(s) * o.width * 0.18, k = o.tree === "seca" ? 0.2 : 0.4;
+      const off = o.tree === "pinheiro" ? 0.34 : o.tree === "arbusto" ? 0.08 : 0.18;
+      const x = o.x - Math.cos(s) * o.width * off, y = o.y - Math.sin(s) * o.width * off, k = o.tree === "seca" ? 0.2 : 0.4;
       ctx2.moveTo(x + o.width * k, y);
       ctx2.ellipse(x, y, o.width * k, o.height * k, 0, 0, 7);
       return;
@@ -1126,7 +1196,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
       history.push(project);
       const c = project.grid.size, token = active === "tokens", at = token ? snap(w) : w;
       const kind = $("especie").value;
-      const side = Math.round(c * (kind === "arbusto" ? 1 : 2) * (0.85 + Math.random() * 0.4));
+      const side = Math.round(c * ({ arbusto: 1, montanha: 9, colina: 6, pinheiro: 2.4 }[kind] ?? 2) * (0.85 + Math.random() * 0.4));
       const o = planting ? { id: newId(), layer: "superficie", name: $("especie").selectedOptions[0].text, ...w, width: side, height: side, rotation: Math.floor(Math.random() * 360), color: "#4a7d34", tree: kind } : model && !token ? place(model, w) : {
         id: newId(),
         layer: active,
@@ -1141,7 +1211,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
       project.objects.push(o);
       selected = o.id;
       drag.added = true;
-      if (!token && !model && !planting) {
+      if (!token && !model && (!planting || isRelief(o))) {
         drag.obj = o;
         drag.start = w;
         drag.saved = true;
@@ -1149,7 +1219,7 @@ dialog{background:var(--madeira);color:var(--pergaminho);border:2px solid var(--
       return refresh();
     }
     const order = project.layers.map((l) => l.id);
-    const hit = project.objects.filter((o) => editable(o.layer) && hitTest(o, w, o.depth ?? project.depth ?? 0.25)).sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer) || Number(!!a.tree) - Number(!!b.tree)).pop();
+    const hit = project.objects.filter((o) => editable(o.layer) && hitTest(o, w, o.depth ?? project.depth ?? 0.25)).sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer) || rank(a) - rank(b)).pop();
     selected = hit?.id ?? null;
     if (hit) {
       drag.obj = hit;

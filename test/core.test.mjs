@@ -79,3 +79,8 @@ test('vários saves com terreno; redimensionar desloca o terreno', () => {
   deleteSave(s, 'A'); assert.equal(listSaves(s).length, 1);
   assert.deepEqual(resizeMap(p, { left: 64, top: 64, right: 0, bottom: 0 }).project.terrain[0].pts, [74, 84]);
 });
+import { rank } from '../dist/shapes.js';
+test('ordem: relevo < casa < arbusto < árvore < pinheiro', () => {
+  const r = [{ tree: 'montanha' }, {}, { tree: 'arbusto' }, { tree: 'comum' }, { tree: 'pinheiro' }].map(rank);
+  assert.deepEqual(r, [0, 1, 2, 3, 4]);
+});

@@ -1,9 +1,10 @@
 import type { Camera, MapProject, MapObject } from './types.js';
 import { drawTerrain } from './terrain.js';
+import { reliefSprite } from './relief.js';
 import { treeSprite } from './tree.js';
 import { hull } from './math.js';
 import { drawBuilding, path } from './building.js';
-import { footprint, LEVEL_PX } from './shapes.js';
+import { footprint, isRelief, rank, LEVEL_PX } from './shapes.js';
 export function render(ctx: CanvasRenderingContext2D, p: MapProject, cam: Camera, selected: string | null, w: number, h: number, dpr: number) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
@@ -23,7 +24,7 @@ export function render(ctx: CanvasRenderingContext2D, p: MapProject, cam: Camera
     if (house) {
       ctx.save(); ctx.beginPath(); ctx.rect(0, 0, p.width, p.height); ctx.clip();
       drawTerrain(ctx, p.terrain ?? [], view); ctx.restore();
-      list.sort((a, b) => Number(!!a.tree) - Number(!!b.tree) || a.y - b.y); // copas acima das construções
+      list.sort((a, b) => rank(a) - rank(b) || a.y - b.y);
       ctx.fillStyle = `rgba(30,18,8,${p.shadow ?? 0.4})`;
       ctx.beginPath(); for (const o of list) shadowPath(ctx, o, sun); ctx.fill();
       ctx.fillStyle = '#7d9348';
@@ -35,7 +36,7 @@ export function render(ctx: CanvasRenderingContext2D, p: MapProject, cam: Camera
     for (const o of list) {
       if (o.tree) {
         ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(o.rotation * Math.PI / 180);
-        ctx.drawImage(treeSprite(o, sun), -o.width / 2, -o.height / 2, o.width, o.height); ctx.restore();
+        ctx.drawImage(isRelief(o) ? reliefSprite(o, sun) : treeSprite(o, sun), -o.width / 2, -o.height / 2, o.width, o.height); ctx.restore();
       } else if (house) drawBuilding(ctx, o, sun, o.depth ?? depth);
       else {
         ctx.fillStyle = o.color; ctx.beginPath();
@@ -59,8 +60,10 @@ export function render(ctx: CanvasRenderingContext2D, p: MapProject, cam: Camera
 }
 function shadowPath(ctx: CanvasRenderingContext2D, o: MapObject, sun: number) {
   const s = sun * Math.PI / 180;
+  if (isRelief(o)) return;
   if (o.tree) { // sombra arredondada, deslocada do sol
-    const x = o.x - Math.cos(s) * o.width * 0.18, y = o.y - Math.sin(s) * o.width * 0.18, k = o.tree === 'seca' ? 0.2 : 0.4;
+    const off = o.tree === 'pinheiro' ? 0.34 : o.tree === 'arbusto' ? 0.08 : 0.18;
+    const x = o.x - Math.cos(s) * o.width * off, y = o.y - Math.sin(s) * o.width * off, k = o.tree === 'seca' ? 0.2 : 0.4;
     ctx.moveTo(x + o.width * k, y); ctx.ellipse(x, y, o.width * k, o.height * k, 0, 0, 7); return;
   }
   for (const part of footprint(o)) {
